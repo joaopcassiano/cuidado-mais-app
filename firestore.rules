@@ -1,0 +1,50 @@
+rules_version = '2';
+
+// Regras sugeridas para o Cuidado+.
+// Para aplicar: Firebase Console > Firestore Database > Regras > colar este conteúdo > Publicar.
+// Todas as leituras e escritas exigem usuário logado.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // Perfil do cuidador: qualquer cuidador logado lê (lista de familiares),
+    // mas só o próprio dono altera.
+    match /caregivers/{uid} {
+      allow read: if signedIn();
+      allow create, update: if signedIn() && request.auth.uid == uid;
+      allow delete: if false;
+    }
+
+    // Idosos: leitura para logados (necessária para buscar pelo código de acesso).
+    match /patients/{patientId} {
+      allow read: if signedIn();
+
+      // Quem cria o perfil precisa estar na lista de cuidadores
+      allow create: if signedIn()
+        && request.auth.uid in request.resource.data.caregiverIds;
+
+      // Cuidadores do idoso podem editar; outra pessoa só pode se adicionar
+      // à lista de cuidadores (entrar com o código de acesso).
+      allow update: if signedIn() && (
+        request.auth.uid in resource.data.caregiverIds
+        || (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['caregiverIds'])
+          && request.resource.data.caregiverIds.hasAll(resource.data.caregiverIds)
+          && request.resource.data.caregiverIds.removeAll(resource.data.caregiverIds).hasOnly([request.auth.uid])
+        )
+      );
+
+      allow delete: if false;
+    }
+
+    // Dados do dia a dia do idoso
+    match /{collection}/{docId} {
+      allow read, write: if signedIn()
+        && collection in ['medications', 'medicationLogs', 'activities', 'activityLogs',
+                          'consultations', 'emergencyContacts', 'timelineEvents'];
+    }
+  }
+}

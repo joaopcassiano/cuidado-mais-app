@@ -56,30 +56,52 @@ DIRETRIZES DE INTELIGÊNCIA E COMPORTAMENTO:
     content: msg.text,
   }));
 
-  try {
-    const response = await fetch(GROQ_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${GROQ_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: "openai/gpt-oss-20b",
-        messages: [
-          { role: "system", content: systemPrompt },
-          ...formattedHistory,
-          { role: "user", content: question.trim() },
-        ],
-        temperature: 0.3,
-        max_tokens: 500,
-      }),
-    });
+  const body = JSON.stringify({
+    model: "openai/gpt-oss-20b",
+    messages: [
+      { role: "system", content: systemPrompt },
+      ...formattedHistory,
+      { role: "user", content: question.trim() },
+    ],
+    temperature: 0.3,
+    max_tokens: 500,
+  });
 
-    const data = await response.json();
+  // Uma chamada com limite de tempo (sem isso o assistente podia ficar "digitando" para sempre)
+  async function chamarGroq(): Promise<Response> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    try {
+      return await fetch(GROQ_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${GROQ_API_KEY}` },
+        body,
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  try {
+    let response = await chamarGroq();
+
+    // 429 = muitas perguntas no mesmo minuto (limite do plano gratuito da Groq):
+    // espera o tempo que a própria Groq indica (até 8 s) e tenta mais uma vez
+    if (response.status === 429) {
+      const espera = Math.min(Number(response.headers.get("retry-after")) || 4, 8);
+      await new Promise((resolve) => setTimeout(resolve, espera * 1000));
+      response = await chamarGroq();
+    }
+
+    const data = await response.json().catch(() => null);
 
     if (!response.ok) {
-      console.error("Erro retornado pelo Groq:", JSON.stringify(data));
-      return "Erro ao comunicar com o serviço de IA. Verifique as configurações do Groq.";
+      console.log("Erro retornado pelo Groq:", response.status, JSON.stringify(data));
+      if (response.status === 429) {
+        return "Muitas perguntas ao mesmo tempo. Aguarde alguns segundos e pergunte de novo.";
+      }
+      return "O assistente está indisponível no momento. Tente novamente em instantes.";
     }
 
     if (data?.choices?.[0]?.message?.content) {
@@ -87,8 +109,11 @@ DIRETRIZES DE INTELIGÊNCIA E COMPORTAMENTO:
     }
 
     return "Não consegui formular uma resposta no momento.";
-  } catch (error) {
-    console.error("Erro de conexão com o Groq:", error);
+  } catch (error: any) {
+    console.log("Erro de conexão com o Groq:", error);
+    if (error?.name === "AbortError") {
+      return "O assistente demorou para responder. Tente novamente em instantes.";
+    }
     return "Falha de conexão com a rede. Verifique sua internet.";
   }
 }

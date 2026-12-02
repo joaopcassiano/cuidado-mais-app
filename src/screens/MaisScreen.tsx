@@ -7,11 +7,11 @@ import {
   Image,
   TouchableOpacity,
   ActivityIndicator,
-  Modal,
   Pressable,
   Linking,
   Platform,
 } from "react-native";
+import Modal from "../components/FramedModal";
 import { Ionicons } from "@expo/vector-icons";
 import { useAppAlert } from "../components/AppAlert";
 import { useNavigation, useFocusEffect } from "@react-navigation/native";
@@ -126,9 +126,6 @@ export default function MaisScreen() {
     }, [patientId])
   );
 
-  function handleComingSoon(label: string) {
-    showAlert(label, "Essa tela ainda está em construção.", "information-circle", AZUL);
-  }
 
   async function confirmLogout() {
     setLoggingOut(true);
@@ -369,7 +366,7 @@ export default function MaisScreen() {
           </View>
           <TouchableOpacity
             style={styles.familyWrapper}
-            onPress={() => handleComingSoon("Familiares conectados")}
+            onPress={() => navigation.navigate("CuidadoresFamiliares")}
           >
             <Ionicons name="people-outline" size={20} color={AZUL_ESCURO} />
             <Text style={styles.familyText}>Familiares</Text>

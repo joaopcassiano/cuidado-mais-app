@@ -345,14 +345,16 @@ const styles = StyleSheet.create({
     marginBottom: 24,
   },
   buttonText: { color: "#fff", fontSize: 16, fontWeight: "600" },
+  // A ilustração preenche o cartão inteiro (sem faixas sobrando em cima e embaixo)
   illustrationWrapper: {
+    width: "100%",
+    aspectRatio: 430 / 176, // mesma proporção da imagem
     backgroundColor: "#EAF1FF",
     borderRadius: 16,
-    alignItems: "center",
-    paddingVertical: 16,
+    overflow: "hidden",
     marginBottom: 16,
   },
-  illustration: { width: "100%", height: 140 },
+  illustration: { width: "100%", height: "100%" },
   footer: { flexDirection: "row", justifyContent: "center", marginTop: 8 },
   footerText: { color: CINZA, fontSize: 14 },
   footerLink: { color: AZUL, fontSize: 14, fontWeight: "600" },

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Keyboard, Modal, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { Keyboard, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import Modal from "./FramedModal";
 import { Ionicons } from "@expo/vector-icons";
 
 // Aviso padronizado do Cuidado+ (substitui os alertas nativos do iOS/Android).

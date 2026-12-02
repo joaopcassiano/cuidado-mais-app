@@ -8,12 +8,12 @@ import {
   TouchableOpacity,
   TextInput,
   ActivityIndicator,
-  Modal,
   FlatList,
   Pressable,
   KeyboardAvoidingView,
   Platform,
 } from "react-native";
+import Modal from "../components/FramedModal";
 import { Ionicons } from "@expo/vector-icons";
 import { useAppAlert } from "../components/AppAlert";
 import { Dropdown } from "react-native-element-dropdown";
@@ -406,7 +406,7 @@ export default function ConsultasScreen() {
           style={[styles.tabButton, activeTab === "consultas" && styles.tabButtonActive]}
           onPress={() => setActiveTab("consultas")}
         >
-          <Text style={[styles.tabButtonText, activeTab === "consultas" && styles.tabButtonTextActive]}>Consultas</Text>
+          <Text style={[styles.tabButtonText, activeTab === "consultas" && styles.tabButtonTextActive]}>Agendadas</Text>
         </TouchableOpacity>
         <TouchableOpacity
           style={[styles.tabButton, activeTab === "realizadas" && styles.tabButtonActive]}

@@ -102,7 +102,8 @@ export default function AppNavigator() {
   }
 
   return (
-    <NavigationContainer>
+    // documentTitle: título da aba do navegador na versão web (em vez do nome interno da tela)
+    <NavigationContainer documentTitle={{ formatter: () => "Cuidado+" }}>
       <RootStack.Navigator initialRouteName={initial.route} screenOptions={{ headerShown: false }}>
         <RootStack.Screen name="Login" component={LoginScreen} />
         <RootStack.Screen name="SignUp" component={SignUpScreen} />

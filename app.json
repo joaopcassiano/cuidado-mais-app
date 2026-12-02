@@ -16,7 +16,13 @@
       }
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/favicon.png",
+      "name": "Cuidado+",
+      "shortName": "Cuidado+",
+      "lang": "pt-BR",
+      "description": "Acompanhe a rotina de saúde de idosos com toda a família.",
+      "themeColor": "#1E5FD9",
+      "backgroundColor": "#EAF1FF"
     },
     "plugins": [
       "expo-sharing",

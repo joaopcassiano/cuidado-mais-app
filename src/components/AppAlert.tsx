@@ -124,6 +124,7 @@ const styles = StyleSheet.create({
   inModal: { zIndex: 1000, elevation: 20 },
   card: {
     width: "88%",
+    maxWidth: 420, // não estica na tela larga do computador (versão web)
     backgroundColor: "#fff",
     borderRadius: 20,
     padding: 24,

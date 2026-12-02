@@ -147,6 +147,9 @@ export default function MaisScreen() {
 
   async function handleGenerateReport() {
     if (!patient) return;
+    // Na web o navegador só deixa abrir aba nova no momento do toque:
+    // abre em branco agora e preenche com o relatório quando os dados chegarem
+    const webWindow = Platform.OS === "web" ? window.open("", "_blank") : null;
     setGeneratingReport(true);
     try {
       const dateKeys = keysForPeriod(reportPeriod);
@@ -290,6 +293,27 @@ export default function MaisScreen() {
         </html>
       `;
 
+      if (Platform.OS === "web") {
+        // Navegador: mostra o relatório na aba nova e abre a impressão ("Salvar como PDF")
+        if (!webWindow) {
+          showAlert(
+            "Permita a nova aba",
+            "O navegador bloqueou a abertura do relatório. Permita pop-ups para este site e tente novamente.",
+            "information-circle",
+            AZUL
+          );
+          return;
+        }
+        webWindow.document.open();
+        webWindow.document.write(html);
+        webWindow.document.title = `Relatório - ${patient.name}`;
+        webWindow.document.close();
+        webWindow.focus();
+        setTimeout(() => webWindow.print(), 400);
+        setReportModalVisible(false);
+        return;
+      }
+
       const { uri } = await Print.printToFileAsync({ html });
 
       // No iOS a tela de compartilhar pode não abrir por cima de um Modal aberto:
@@ -308,6 +332,7 @@ export default function MaisScreen() {
         showAlert("Relatório gerado", `Arquivo salvo em: ${uri}`, "checkmark-circle", VERDE);
       }
     } catch (error) {
+      webWindow?.close();
       logError("Gerar relatório", error);
       showAlert("Erro", "Não foi possível gerar o relatório. Tente novamente." + errorSuffix(error));
     } finally {

@@ -1,22 +1,23 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   View,
   Text,
   TextInput,
   TouchableOpacity,
   StyleSheet,
-  Alert,
   ScrollView,
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { useAppAlert } from "../components/AppAlert";
 import { createUserWithEmailAndPassword, deleteUser } from "firebase/auth";
 import {
   collection,
   addDoc,
   doc,
+  getDoc,
   setDoc,
   updateDoc,
   arrayUnion,
@@ -30,6 +31,7 @@ import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import type { RootStackParamList } from "../navigation/AppNavigator";
 import { Dropdown } from "react-native-element-dropdown";
 import { generateAccessCode } from "../utils/generateAccessCode";
+import { ensureAccessCode, findPatientIdByCode } from "../utils/accessCodes";
 
 type Props = NativeStackScreenProps<RootStackParamList, "CaregiverSignup">;
 
@@ -48,6 +50,24 @@ export default function CaregiverSignupScreen({ navigation, route }: Props) {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [loading, setLoading] = useState(false);
+
+  // Aviso padronizado do app (aparece também por cima dos formulários abertos)
+  const { showAlert, rootAlert } = useAppAlert(false);
+
+  // Conta já logada sem idoso vinculado (cadastro interrompido ou cuidador removido):
+  // usa essa conta em vez de criar outra. hasCaregiverDoc: null = ainda verificando.
+  const loggedUser = auth.currentUser;
+  const [hasCaregiverDoc, setHasCaregiverDoc] = useState<boolean | null>(loggedUser ? null : false);
+
+  useEffect(() => {
+    if (!loggedUser) return;
+    getDoc(doc(db, "caregivers", loggedUser.uid))
+      .then((snap) => setHasCaregiverDoc(snap.exists()))
+      .catch(() => setHasCaregiverDoc(false));
+  }, [loggedUser]);
+
+  // Pede nome/telefone/vínculo só se o perfil do cuidador ainda não existe
+  const needsCaregiverData = !loggedUser || hasCaregiverDoc === false;
 
   const vinculoOptions = [
     { label: "Cônjuge", value: "Cônjuge" },
@@ -97,55 +117,65 @@ export default function CaregiverSignupScreen({ navigation, route }: Props) {
   };
 
   async function handleFinish() {
-    if (!name || !email || !phone || !vinculo || !password || !confirmPassword) {
-      Alert.alert("Atenção", "Preencha todos os campos.");
-      return;
+    if (loggedUser && hasCaregiverDoc === null) return; // ainda verificando o perfil
+
+    if (needsCaregiverData) {
+      const missingAccount = !loggedUser && (!email || !password || !confirmPassword);
+      if (!name || !phone || !vinculo || missingAccount) {
+        showAlert("Atenção", "Preencha todos os campos.");
+        return;
+      }
+
+      const rawPhoneDigits = phone.replace(/\D/g, "");
+      if (rawPhoneDigits.length < 12) {
+        showAlert(
+          "Telefone inválido",
+          "Por favor, insira o telefone completo com DDD e os 9 dígitos."
+        );
+        return;
+      }
     }
 
-    const rawPhoneDigits = phone.replace(/\D/g, "");
-    if (rawPhoneDigits.length < 12) {
-      Alert.alert(
-        "Telefone inválido",
-        "Por favor, insira o telefone completo com DDD e os 9 dígitos."
-      );
-      return;
-    }
-
-    if (password.length < 6) {
-      Alert.alert("Atenção", "A senha precisa ter pelo menos 6 caracteres.");
-      return;
-    }
-    if (password !== confirmPassword) {
-      Alert.alert("Atenção", "As senhas não coincidem.");
-      return;
+    if (!loggedUser) {
+      if (password.length < 6) {
+        showAlert("Atenção", "A senha precisa ter pelo menos 6 caracteres.");
+        return;
+      }
+      if (password !== confirmPassword) {
+        showAlert("Atenção", "As senhas não coincidem.");
+        return;
+      }
     }
 
     setLoading(true);
     try {
-      const userCredential = await createUserWithEmailAndPassword(auth, email.trim(), password);
-      const uid = userCredential.user.uid;
+      const user = loggedUser ?? (await createUserWithEmailAndPassword(auth, email.trim(), password)).user;
+      const uid = user.uid;
 
       // No modo "join", o código só pode ser verificado agora que o usuário está logado
-      let joinPatient: { id: string; data: any } | null = null;
+      let joinPatientId: string | null = null;
       if (params.mode === "join") {
-        const snapshot = await getDocs(
-          query(collection(db, "patients"), where("accessCode", "==", params.accessCode))
-        );
-        if (snapshot.empty) {
-          // Desfaz a conta recém-criada para o e-mail poder ser usado de novo
-          await deleteUser(userCredential.user);
-          Alert.alert(
+        joinPatientId = await findPatientIdByCode(params.accessCode);
+        if (!joinPatientId) {
+          // Desfaz só a conta criada agora, para o e-mail poder ser usado de novo
+          if (!loggedUser) await deleteUser(user);
+          showAlert(
             "Código não encontrado",
             "Não encontramos nenhum idoso com esse código de acesso. Volte, confira o código e tente novamente."
           );
           return;
         }
-        joinPatient = { id: snapshot.docs[0].id, data: snapshot.docs[0].data() };
       }
 
-      await setDoc(doc(db, "caregivers", uid), {
-        name, email, phone, vinculo, createdAt: serverTimestamp(),
-      });
+      if (needsCaregiverData) {
+        await setDoc(doc(db, "caregivers", uid), {
+          name,
+          email: loggedUser?.email ?? email.trim(),
+          phone,
+          vinculo,
+          createdAt: serverTimestamp(),
+        });
+      }
 
       if (params.mode === "create") {
         const accessCode = generateAccessCode();
@@ -155,6 +185,8 @@ export default function CaregiverSignupScreen({ navigation, route }: Props) {
           caregiverIds: [uid],
           createdAt: serverTimestamp(),
         });
+        // Registra o código para outros cuidadores poderem entrar com ele
+        await ensureAccessCode(patientRef.id, accessCode);
 
         navigation.reset({
           index: 0,
@@ -169,21 +201,24 @@ export default function CaregiverSignupScreen({ navigation, route }: Props) {
             },
           }],
         });
-      } else if (joinPatient) {
-        await updateDoc(doc(db, "patients", joinPatient.id), {
+      } else if (joinPatientId) {
+        // Entra como cuidador primeiro; só então pode ler os dados do idoso
+        await updateDoc(doc(db, "patients", joinPatientId), {
           caregiverIds: arrayUnion(uid),
         });
+        const joinedSnap = await getDoc(doc(db, "patients", joinPatientId));
+        const joined: any = joinedSnap.data() ?? {};
 
         navigation.reset({
           index: 0,
           routes: [{
             name: "ProfileCreated",
             params: {
-              elderlyName: joinPatient.data.name,
-              accessCode: joinPatient.data.accessCode,
-              avatarId: joinPatient.data.avatarId,
-              birthDate: joinPatient.data.birthDate,
-              patientId: joinPatient.id,
+              elderlyName: joined.name ?? "",
+              accessCode: joined.accessCode ?? params.accessCode,
+              avatarId: joined.avatarId ?? "avatar-1",
+              birthDate: joined.birthDate ?? "",
+              patientId: joinPatientId,
               wasJoin: true,
             },
           }],
@@ -191,7 +226,7 @@ export default function CaregiverSignupScreen({ navigation, route }: Props) {
       }
     } catch (error: any) {
       console.log("ERRO COMPLETO:", error.code, error.message);
-      Alert.alert("Erro ao criar conta", traduzirErro(error.code));
+      showAlert(loggedUser ? "Erro ao vincular" : "Erro ao criar conta", traduzirErro(error.code));
     } finally {
       setLoading(false);
     }
@@ -218,9 +253,19 @@ export default function CaregiverSignupScreen({ navigation, route }: Props) {
 
         <Text style={styles.title}>Cadastro</Text>
         <Text style={styles.subtitle}>
-          {"Quase lá! Agora precisamos dos seus dados,\nde quem vai acompanhar o idoso."}
+          {loggedUser
+            ? `Você está conectado como ${loggedUser.email ?? "sua conta"}.\n${
+                needsCaregiverData
+                  ? "Complete seus dados de cuidador para continuar."
+                  : "Toque em continuar para vincular o idoso à sua conta."
+              }`
+            : "Quase lá! Agora precisamos dos seus dados,\nde quem vai acompanhar o idoso."}
         </Text>
 
+        {loggedUser && hasCaregiverDoc === null && <ActivityIndicator color={AZUL} style={{ marginBottom: 16 }} />}
+
+        {needsCaregiverData && (
+        <>
         <Text style={styles.sectionLabel}>👤 Dados do cuidador</Text>
 
         <View style={styles.inputContainer}>
@@ -235,6 +280,7 @@ export default function CaregiverSignupScreen({ navigation, route }: Props) {
           />
         </View>
 
+        {!loggedUser && (
         <View style={styles.inputContainer}>
           <Ionicons name="mail-outline" size={20} color={CINZA_PLACEHOLDER} style={styles.inputIcon} />
           <TextInput
@@ -247,6 +293,7 @@ export default function CaregiverSignupScreen({ navigation, route }: Props) {
             onChangeText={setEmail}
           />
         </View>
+        )}
 
         <View style={styles.inputContainer}>
           <Ionicons name="call-outline" size={20} color={CINZA_PLACEHOLDER} style={styles.inputIcon} />
@@ -276,7 +323,11 @@ export default function CaregiverSignupScreen({ navigation, route }: Props) {
             onChange={(item) => setVinculo(item.value)}
           />
         </View>
+        </>
+        )}
 
+        {!loggedUser && (
+        <>
         <View style={styles.inputContainer}>
           <Ionicons name="lock-closed-outline" size={20} color={CINZA_PLACEHOLDER} style={styles.inputIcon} />
           <TextInput
@@ -300,6 +351,8 @@ export default function CaregiverSignupScreen({ navigation, route }: Props) {
             onChangeText={setConfirmPassword}
           />
         </View>
+        </>
+        )}
 
         <View style={styles.noticeBox}>
           <Ionicons name="shield-checkmark-outline" size={18} color={AZUL_ESCURO} />
@@ -309,8 +362,13 @@ export default function CaregiverSignupScreen({ navigation, route }: Props) {
         </View>
 
         <TouchableOpacity style={styles.button} onPress={handleFinish} disabled={loading}>
-          {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Finalizar cadastro</Text>}
+          {loading ? (
+            <ActivityIndicator color="#fff" />
+          ) : (
+            <Text style={styles.buttonText}>{loggedUser ? "Continuar" : "Finalizar cadastro"}</Text>
+          )}
         </TouchableOpacity>
+        {rootAlert}
       </ScrollView>
     </KeyboardAvoidingView>
   );

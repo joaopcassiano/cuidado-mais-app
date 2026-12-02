@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import {
   View,
   Text,
@@ -14,7 +14,9 @@ import {
   Platform,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useNavigation } from "@react-navigation/native";
+import { useAppAlert } from "../components/AppAlert";
+import { isPhoneEmpty, isValidBirthDate } from "../utils/validation";
+import { useNavigation, useFocusEffect } from "@react-navigation/native";
 import { Dropdown } from "react-native-element-dropdown";
 import * as Clipboard from "expo-clipboard";
 import {
@@ -24,6 +26,7 @@ import {
 } from "firebase/auth";
 import { doc, getDoc, updateDoc } from "firebase/firestore";
 import { auth, db } from "../services/firebaseConfig";
+import { logError, errorSuffix } from "../utils/errors";
 import { usePatient } from "../context/PatientContext";
 
 const AZUL = "#1E5FD9";
@@ -131,11 +134,6 @@ export default function MeuPerfilScreen() {
   const [passwordModalVisible, setPasswordModalVisible] = useState(false);
   const [privacyModalVisible, setPrivacyModalVisible] = useState(false);
 
-  const [alertModalVisible, setAlertModalVisible] = useState(false);
-  const [alertModalTitle, setAlertModalTitle] = useState("");
-  const [alertModalMessage, setAlertModalMessage] = useState("");
-  const [alertModalIcon, setAlertModalIcon] = useState<string>("checkmark-circle");
-  const [alertModalColor, setAlertModalColor] = useState<string>(VERDE);
 
   const [pName, setPName] = useState("");
   const [pBirthDate, setPBirthDate] = useState("");
@@ -156,13 +154,8 @@ export default function MeuPerfilScreen() {
   const [changingPassword, setChangingPassword] = useState(false);
   const [passwordErrorMessage, setPasswordErrorMessage] = useState<string | null>(null);
 
-  function showAlert(title: string, message: string, icon = "checkmark-circle", color = VERDE) {
-    setAlertModalTitle(title);
-    setAlertModalMessage(message);
-    setAlertModalIcon(icon);
-    setAlertModalColor(color);
-    setAlertModalVisible(true);
-  }
+  // Aviso padronizado do app (aparece também por cima dos formulários abertos)
+  const { showAlert, rootAlert, modalAlert } = useAppAlert(editPatientVisible || editCaregiverVisible || passwordModalVisible || privacyModalVisible, { icon: "checkmark-circle", color: VERDE });
 
   async function loadData() {
     try {
@@ -193,9 +186,12 @@ export default function MeuPerfilScreen() {
     }
   }
 
-  useEffect(() => {
-    loadData();
-  }, [patientId]);
+  // Recarrega sempre que a tela ganha foco (os dados podem ter mudado em outra tela ou outro aparelho)
+  useFocusEffect(
+    useCallback(() => {
+      loadData().catch((e) => logError("Carregar dados (MeuPerfilScreen)", e));
+    }, [patientId])
+  );
 
   function resetPasswordFields() {
     setCurrentPassword("");
@@ -209,20 +205,25 @@ export default function MeuPerfilScreen() {
       showAlert("Atenção", "Preencha nome, data de nascimento e gênero.", "alert-circle", VERMELHO);
       return;
     }
+    if (!isValidBirthDate(pBirthDate)) {
+      showAlert("Data inválida", "Digite uma data de nascimento real no formato DD/MM/AAAA.", "alert-circle", VERMELHO);
+      return;
+    }
     setSavingPatient(true);
     try {
       await updateDoc(doc(db, "patients", patientId), {
         name: pName,
         birthDate: pBirthDate,
         gender: pGender,
-        phone: pPhone,
+        phone: isPhoneEmpty(pPhone ?? "") ? "" : pPhone,
         avatarId: pAvatarId,
       });
       await loadData();
       setEditPatientVisible(false);
       showAlert("Sucesso", "Informações do idoso atualizadas.");
-    } catch {
-      showAlert("Erro", "Não foi possível salvar. Tente novamente.", "alert-circle", VERMELHO);
+    } catch (e) {
+      logError("Salvar perfil", e);
+      showAlert("Erro", "Não foi possível salvar. Tente novamente." + errorSuffix(e), "alert-circle", VERMELHO);
     } finally {
       setSavingPatient(false);
     }
@@ -231,6 +232,11 @@ export default function MeuPerfilScreen() {
   async function handleSaveCaregiver() {
     if (!cName || !cPhone) {
       showAlert("Atenção", "Preencha nome e telefone.", "alert-circle", VERMELHO);
+      return;
+    }
+    // Data de nascimento do cuidador é opcional: só valida se foi preenchida
+    if (cBirthDate && !isValidBirthDate(cBirthDate)) {
+      showAlert("Data inválida", "Digite uma data de nascimento real no formato DD/MM/AAAA.", "alert-circle", VERMELHO);
       return;
     }
     const uid = auth.currentUser?.uid;
@@ -246,8 +252,9 @@ export default function MeuPerfilScreen() {
       await loadData();
       setEditCaregiverVisible(false);
       showAlert("Sucesso", "Suas informações foram atualizadas.");
-    } catch {
-      showAlert("Erro", "Não foi possível salvar. Tente novamente.", "alert-circle", VERMELHO);
+    } catch (e) {
+      logError("Salvar perfil", e);
+      showAlert("Erro", "Não foi possível salvar. Tente novamente." + errorSuffix(e), "alert-circle", VERMELHO);
     } finally {
       setSavingCaregiver(false);
     }
@@ -522,6 +529,7 @@ export default function MeuPerfilScreen() {
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
+        {modalAlert}
       </Modal>
 
       {/* Modal — Editar Cuidador */}
@@ -581,6 +589,7 @@ export default function MeuPerfilScreen() {
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
+        {modalAlert}
       </Modal>
 
       {/* Modal — Alterar Senha com Mensagens de Erro Diretas */}
@@ -684,6 +693,7 @@ export default function MeuPerfilScreen() {
             </TouchableOpacity>
           </View>
         </KeyboardAvoidingView>
+        {modalAlert}
       </Modal>
 
       {/* Modal — Privacidade */}
@@ -709,31 +719,11 @@ export default function MeuPerfilScreen() {
             </Text>
           </View>
         </View>
+        {modalAlert}
       </Modal>
 
       {/* Modal de Alerta Padronizado */}
-      <Modal
-        visible={alertModalVisible}
-        animationType="fade"
-        transparent
-        onRequestClose={() => setAlertModalVisible(false)}
-      >
-        <View style={styles.modalOverlayCenter}>
-          <View style={styles.customModalContent}>
-            <View style={styles.alertIconContainer}>
-              <Ionicons name={alertModalIcon as any} size={48} color={alertModalColor} />
-            </View>
-            <Text style={styles.customModalTitle}>{alertModalTitle}</Text>
-            <Text style={styles.customModalDescription}>{alertModalMessage}</Text>
-            <TouchableOpacity
-              style={[styles.primaryModalButton, { backgroundColor: alertModalColor === VERMELHO ? VERMELHO : AZUL }]}
-              onPress={() => setAlertModalVisible(false)}
-            >
-              <Text style={styles.primaryModalButtonText}>Entendi</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
+      {rootAlert}
     </ScrollView>
   );
 }

@@ -62,9 +62,10 @@ export async function requestNotificationPermissions(): Promise<boolean> {
   return finalStatus === "granted";
 }
 
-export async function cancelAllNotifications() {
-  if (Platform.OS === "web") return;
-  await Notifications.cancelAllScheduledNotificationsAsync();
+export function cancelAllNotifications(): Promise<void> {
+  if (Platform.OS === "web") return Promise.resolve();
+  // Entra na fila: roda depois de qualquer reagendamento em andamento
+  return enqueue(() => Notifications.cancelAllScheduledNotificationsAsync());
 }
 
 // expo-notifications: weekday 1 = Domingo ... 7 = Sábado
@@ -79,31 +80,62 @@ function parseTimeToHourMinute(time: string): [number, number] {
   return [h || 0, m || 0];
 }
 
-// Agenda um lembrete semanal para cada dia escolhido; se forem todos os dias, usa um diário só.
+// O iOS guarda no máximo 64 lembretes agendados e descarta o resto sem avisar.
+// Deixamos uma margem e, se houver mais, agendamos os que disparam primeiro;
+// os demais entram no próximo reagendamento (ao abrir o app ou a cada alteração).
+const IOS_MAX_SCHEDULED = 60;
+
+interface PendingReminder {
+  request: Notifications.NotificationRequestInput;
+  nextFire: number; // quando dispara pela próxima vez (ms), para priorizar
+}
+
+// Próxima vez que "hora:minuto" acontece (hoje ou amanhã)
+function nextDaily(hour: number, minute: number): number {
+  const now = new Date();
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour, minute);
+  if (next <= now) next.setDate(next.getDate() + 1);
+  return next.getTime();
+}
+
+// Próxima vez que o dia da semana (1 = Domingo ... 7 = Sábado) + hora acontece
+function nextWeekly(weekday: number, hour: number, minute: number): number {
+  const now = new Date();
+  const diff = (weekday - 1 - now.getDay() + 7) % 7;
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diff, hour, minute);
+  if (next <= now) next.setDate(next.getDate() + 7);
+  return next.getTime();
+}
+
+// Lembrete semanal para cada dia escolhido; se forem todos os dias, um diário só.
 // (O gatilho CALENDAR não funciona no Android, por isso DAILY/WEEKLY.)
-async function scheduleRepeating(
+function buildRepeating(
   content: Notifications.NotificationContentInput,
   time: string,
   days: string[] | undefined
-) {
+): PendingReminder[] {
   const [hour, minute] = parseTimeToHourMinute(time);
   const validDays = (days && days.length > 0 ? days : TODOS_OS_DIAS).filter((d) => DIAS_SEMANA_EXPO[d]);
 
   if (validDays.length === TODOS_OS_DIAS.length) {
-    await Notifications.scheduleNotificationAsync({
-      content,
-      trigger: {
-        type: Notifications.SchedulableTriggerInputTypes.DAILY,
-        hour,
-        minute,
-        channelId: ANDROID_CHANNEL_ID,
+    return [
+      {
+        request: {
+          content,
+          trigger: {
+            type: Notifications.SchedulableTriggerInputTypes.DAILY,
+            hour,
+            minute,
+            channelId: ANDROID_CHANNEL_ID,
+          },
+        },
+        nextFire: nextDaily(hour, minute),
       },
-    });
-    return;
+    ];
   }
 
-  for (const dia of validDays) {
-    await Notifications.scheduleNotificationAsync({
+  return validDays.map((dia) => ({
+    request: {
       content,
       trigger: {
         type: Notifications.SchedulableTriggerInputTypes.WEEKLY,
@@ -112,11 +144,17 @@ async function scheduleRepeating(
         minute,
         channelId: ANDROID_CHANNEL_ID,
       },
-    });
-  }
+    },
+    nextFire: nextWeekly(DIAS_SEMANA_EXPO[dia], hour, minute),
+  }));
 }
 
-async function schedulePatient(patientId: string, settings: NotificationSettings) {
+// Monta (sem agendar) os lembretes de um idoso
+async function collectPatientReminders(
+  patientId: string,
+  settings: NotificationSettings
+): Promise<PendingReminder[]> {
+  const reminders: PendingReminder[] = [];
   const patientSnap = await getDoc(doc(db, "patients", patientId));
   const patientName: string = patientSnap.exists() ? patientSnap.data().name ?? "" : "";
   const suffix = patientName ? ` (${patientName})` : "";
@@ -128,13 +166,15 @@ async function schedulePatient(patientId: string, settings: NotificationSettings
     for (const docSnap of medsSnap.docs) {
       const med = docSnap.data();
       for (const time of med.times || []) {
-        await scheduleRepeating(
-          {
-            title: `Hora do medicamento 💊${suffix}`,
-            body: `${med.name}${med.dosage ? " - " + med.dosage : ""}`,
-          },
-          time,
-          med.daysOfWeek
+        reminders.push(
+          ...buildRepeating(
+            {
+              title: `Hora do medicamento 💊${suffix}`,
+              body: `${med.name}${med.dosage ? " - " + med.dosage : ""}`,
+            },
+            time,
+            med.daysOfWeek
+          )
         );
       }
     }
@@ -146,13 +186,15 @@ async function schedulePatient(patientId: string, settings: NotificationSettings
     );
     for (const docSnap of actsSnap.docs) {
       const act = docSnap.data();
-      await scheduleRepeating(
-        {
-          title: `Hora da atividade física 🚶${suffix}`,
-          body: act.name,
-        },
-        act.time || "08:00",
-        act.daysOfWeek
+      reminders.push(
+        ...buildRepeating(
+          {
+            title: `Hora da atividade física 🚶${suffix}`,
+            body: act.name,
+          },
+          act.time || "08:00",
+          act.daysOfWeek
+        )
       );
     }
   }
@@ -174,26 +216,43 @@ async function schedulePatient(patientId: string, settings: NotificationSettings
       const consultDate = new Date(year, month - 1, day, hour, minute);
       if (consultDate <= new Date()) continue;
 
-      await Notifications.scheduleNotificationAsync({
-        content: {
-          title: `Consulta agora 🏥${suffix}`,
-          body: `${c.specialty} às ${c.time}${c.location ? " - " + c.location : ""}`,
+      reminders.push({
+        request: {
+          content: {
+            title: `Consulta agora 🏥${suffix}`,
+            body: `${c.specialty} às ${c.time}${c.location ? " - " + c.location : ""}`,
+          },
+          trigger: {
+            type: Notifications.SchedulableTriggerInputTypes.DATE,
+            date: consultDate,
+            channelId: ANDROID_CHANNEL_ID,
+          },
         },
-        trigger: {
-          type: Notifications.SchedulableTriggerInputTypes.DATE,
-          date: consultDate,
-          channelId: ANDROID_CHANNEL_ID,
-        },
+        nextFire: consultDate.getTime(),
       });
     }
   }
+
+  return reminders;
+}
+
+// Fila: um reagendamento (ou cancelamento) só começa quando o anterior termina.
+// Sem isso, duas alterações seguidas rodavam ao mesmo tempo e duplicavam lembretes,
+// e um reagendamento em andamento podia recriar lembretes depois do logout.
+let queue: Promise<void> = Promise.resolve();
+function enqueue(task: () => Promise<void>): Promise<void> {
+  queue = queue.then(task, task);
+  return queue;
 }
 
 // Apaga todos os lembretes agendados e recria a partir do Firestore,
 // para todos os idosos vinculados ao cuidador.
-export async function rescheduleAllNotifications(patientIds: string[]) {
-  if (Platform.OS === "web") return;
+export function rescheduleAllNotifications(patientIds: string[]): Promise<void> {
+  if (Platform.OS === "web") return Promise.resolve();
+  return enqueue(() => doRescheduleAll(patientIds));
+}
 
+async function doRescheduleAll(patientIds: string[]) {
   try {
     await Notifications.cancelAllScheduledNotificationsAsync();
 
@@ -203,8 +262,20 @@ export async function rescheduleAllNotifications(patientIds: string[]) {
     const granted = await requestNotificationPermissions();
     if (!granted) return;
 
+    // Um idoso com erro (ex.: cuidador removido) não impede os lembretes dos outros
+    const all: PendingReminder[] = [];
     for (const patientId of patientIds) {
-      await schedulePatient(patientId, settings);
+      try {
+        all.push(...(await collectPatientReminders(patientId, settings)));
+      } catch (error) {
+        console.log(`Erro ao montar lembretes do idoso ${patientId}:`, error);
+      }
+    }
+
+    all.sort((a, b) => a.nextFire - b.nextFire);
+    const toSchedule = Platform.OS === "ios" ? all.slice(0, IOS_MAX_SCHEDULED) : all;
+    for (const reminder of toSchedule) {
+      await Notifications.scheduleNotificationAsync(reminder.request);
     }
   } catch (error) {
     console.log("Erro ao agendar notificações:", error);

@@ -56,7 +56,7 @@ function DashboardWrapper({ route }: NativeStackScreenProps<RootStackParamList, 
 
 // Se já existe sessão salva (Firebase + AsyncStorage), abre direto no Dashboard
 function useInitialRoute() {
-  const [initial, setInitial] = useState<{ route: "Login" | "Dashboard"; patientIds: string[] } | null>(null);
+  const [initial, setInitial] = useState<{ route: "Login" | "SignUp" | "Dashboard"; patientIds: string[] } | null>(null);
 
   useEffect(() => {
     let handled = false;
@@ -75,7 +75,8 @@ function useInitialRoute() {
           query(collection(db, "patients"), where("caregiverIds", "array-contains", user.uid))
         );
         const patientIds = snapshot.docs.map((d) => d.id);
-        setInitial(patientIds.length > 0 ? { route: "Dashboard", patientIds } : { route: "Login", patientIds: [] });
+        // Logado mas sem idoso: abre na escolha "criar perfil / entrar com código"
+        setInitial(patientIds.length > 0 ? { route: "Dashboard", patientIds } : { route: "SignUp", patientIds: [] });
       } catch {
         setInitial({ route: "Login", patientIds: [] });
       }

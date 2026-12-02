@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import {
   View,
   Text,
@@ -10,13 +10,13 @@ import {
   ActivityIndicator,
   Modal,
   Pressable,
-  Alert,
   Linking,
   KeyboardAvoidingView,
   Platform,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useNavigation } from "@react-navigation/native";
+import { useAppAlert } from "../components/AppAlert";
+import { useNavigation, useFocusEffect } from "@react-navigation/native";
 import { Dropdown } from "react-native-element-dropdown";
 import {
   collection,
@@ -30,6 +30,7 @@ import {
   serverTimestamp,
 } from "firebase/firestore";
 import { db } from "../services/firebaseConfig";
+import { logError, errorSuffix } from "../utils/errors";
 import { usePatient } from "../context/PatientContext";
 
 const AZUL = "#1E5FD9";
@@ -151,6 +152,9 @@ export default function EmergenciasScreen() {
   const [addModalVisible, setAddModalVisible] = useState(false);
   const [infoModalVisible, setInfoModalVisible] = useState(false);
   const [removeModalVisible, setRemoveModalVisible] = useState(false);
+
+  // Aviso padronizado do app (aparece também por cima dos formulários abertos)
+  const { showAlert, rootAlert, modalAlert } = useAppAlert(addModalVisible || infoModalVisible || removeModalVisible);
   const [selectedContact, setSelectedContact] = useState<EmergencyContact | null>(null);
 
   const [name, setName] = useState("");
@@ -176,9 +180,12 @@ export default function EmergenciasScreen() {
     }
   }
 
-  useEffect(() => {
-    loadData();
-  }, [patientId]);
+  // Recarrega sempre que a tela ganha foco (os dados podem ter mudado em outra tela ou outro aparelho)
+  useFocusEffect(
+    useCallback(() => {
+      loadData().catch((e) => logError("Carregar dados (EmergenciasScreen)", e));
+    }, [patientId])
+  );
 
   function resetForm() {
     setName("");
@@ -189,13 +196,13 @@ export default function EmergenciasScreen() {
 
   async function handleSaveContact() {
     if (!name || !parentesco || !phone) {
-      Alert.alert("Atenção", "Preencha nome, parentesco e telefone.");
+      showAlert("Atenção", "Preencha nome, parentesco e telefone.");
       return;
     }
 
     const rawPhoneDigits = phone.replace(/\D/g, "");
     if (rawPhoneDigits.length < 12) {
-      Alert.alert("Telefone inválido", "Por favor, insira o telefone completo com DDD e os 9 dígitos.");
+      showAlert("Telefone inválido", "Por favor, insira o telefone completo com DDD e os 9 dígitos.");
       return;
     }
 
@@ -212,8 +219,9 @@ export default function EmergenciasScreen() {
       resetForm();
       setAddModalVisible(false);
       await loadData();
-    } catch {
-      Alert.alert("Erro", "Não foi possível salvar o contato. Tente novamente.");
+    } catch (e) {
+      logError("Salvar contato", e);
+      showAlert("Erro", "Não foi possível salvar o contato. Tente novamente." + errorSuffix(e));
     } finally {
       setSaving(false);
     }
@@ -234,8 +242,9 @@ export default function EmergenciasScreen() {
     try {
       await deleteDoc(doc(db, "emergencyContacts", contactId));
       await loadData();
-    } catch {
-      Alert.alert("Erro", "Não foi possível remover o contato. Tente novamente.");
+    } catch (e) {
+      logError("Remover contato", e);
+      showAlert("Erro", "Não foi possível remover o contato. Tente novamente." + errorSuffix(e));
     } finally {
       setDeletingId(null);
       setSelectedContact(null);
@@ -391,10 +400,8 @@ export default function EmergenciasScreen() {
                   valueField="value"
                   placeholder="Selecione o parentesco"
                   value={parentesco}
-                  dropdownPosition="top"
-                  renderRightIcon={() => (
-                    <Ionicons name="chevron-up" size={20} color={CINZA_PLACEHOLDER} />
-                  )}
+                  // Abre para onde houver espaço (forçar "top" jogava a lista para fora da tela)
+                  dropdownPosition="auto"
                   onChange={(item) => setParentesco(item.value)}
                 />
               </View>
@@ -440,6 +447,7 @@ export default function EmergenciasScreen() {
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
+        {modalAlert}
       </Modal>
 
       {/* Modal — Informações da tela */}
@@ -461,6 +469,7 @@ export default function EmergenciasScreen() {
             </TouchableOpacity>
           </View>
         </View>
+        {modalAlert}
       </Modal>
 
       {/* Modal Padronizado — Confirmação de Remoção de Contato */}
@@ -498,7 +507,9 @@ export default function EmergenciasScreen() {
             </View>
           </View>
         </View>
+        {modalAlert}
       </Modal>
+      {rootAlert}
     </ScrollView>
   );
 }

@@ -273,7 +273,8 @@ export default function AssistenteCuidadoMaisScreen() {
           if (cSnap.exists()) {
             const cData = cSnap.data();
             const nome = cData.name || cData.userName || cData.fullName || "Familiar";
-            const papel = cData.relationship || cData.role || "Cuidador";
+            // O cadastro grava o parentesco em "vinculo" (ex.: Filho(a), Neto(a))
+            const papel = cData.vinculo || cData.relationship || cData.role || "Cuidador";
             familyList.push(`${nome} (${papel})`);
           }
         });

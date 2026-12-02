@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import {
   View,
   Text,
@@ -10,14 +10,18 @@ import {
   Modal,
   Pressable,
   Linking,
+  Platform,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useNavigation } from "@react-navigation/native";
+import { useAppAlert } from "../components/AppAlert";
+import { useNavigation, useFocusEffect } from "@react-navigation/native";
 import { signOut } from "firebase/auth";
 import { doc, getDoc, collection, query, where, getDocs } from "firebase/firestore";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
 import { auth, db } from "../services/firebaseConfig";
+import { logError, errorSuffix } from "../utils/errors";
+import { resetToRoot } from "../utils/navigation";
 import { usePatient } from "../context/PatientContext";
 import { calculateAge } from "../utils/calculateAge";
 import { todayKeyISO } from "../utils/dateKeys";
@@ -83,23 +87,13 @@ export default function MaisScreen() {
   const [generatingReport, setGeneratingReport] = useState(false);
 
   // Estados do Modal de Alerta Padronizado
-  const [alertModalVisible, setAlertModalVisible] = useState(false);
-  const [alertModalTitle, setAlertModalTitle] = useState("");
-  const [alertModalMessage, setAlertModalMessage] = useState("");
-  const [alertModalIcon, setAlertModalIcon] = useState<string>("alert-circle");
-  const [alertModalColor, setAlertModalColor] = useState<string>(VERMELHO);
 
   // Estado do Modal de Confirmação de Logout
   const [logoutModalVisible, setLogoutModalVisible] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
-  function showAlert(title: string, message: string, icon = "alert-circle", color = VERMELHO) {
-    setAlertModalTitle(title);
-    setAlertModalMessage(message);
-    setAlertModalIcon(icon);
-    setAlertModalColor(color);
-    setAlertModalVisible(true);
-  }
+  // Aviso padronizado do app (aparece também por cima dos formulários abertos)
+  const { showAlert, rootAlert, modalAlert } = useAppAlert(reportModalVisible || logoutModalVisible);
 
   async function handleOpenUrl(url: string) {
     try {
@@ -109,24 +103,28 @@ export default function MaisScreen() {
       } else {
         showAlert("Erro", "Não foi possível abrir o link solicitado.");
       }
-    } catch {
-      showAlert("Erro", "Ocorreu um erro ao tentar abrir a página.");
+    } catch (e) {
+      logError("Ocorreu um erro ao tentar abrir a página.", e);
+      showAlert("Erro", "Ocorreu um erro ao tentar abrir a página." + errorSuffix(e));
     }
   }
 
-  useEffect(() => {
-    async function fetchPatient() {
-      try {
-        const snapshot = await getDoc(doc(db, "patients", patientId));
-        if (snapshot.exists()) {
-          setPatient(snapshot.data() as PatientData);
+  // Recarrega ao focar (ex.: nome do idoso editado em Meu Perfil aparece no relatório)
+  useFocusEffect(
+    useCallback(() => {
+      async function fetchPatient() {
+        try {
+          const snapshot = await getDoc(doc(db, "patients", patientId));
+          if (snapshot.exists()) {
+            setPatient(snapshot.data() as PatientData);
+          }
+        } finally {
+          setLoading(false);
         }
-      } finally {
-        setLoading(false);
       }
-    }
-    fetchPatient();
-  }, [patientId]);
+      fetchPatient().catch((e) => logError("Carregar dados (MaisScreen)", e));
+    }, [patientId])
+  );
 
   function handleComingSoon(label: string) {
     showAlert(label, "Essa tela ainda está em construção.", "information-circle", AZUL);
@@ -138,9 +136,10 @@ export default function MaisScreen() {
       await cancelAllNotifications();
       await signOut(auth);
       setLogoutModalVisible(false);
-      navigation.getParent()?.getParent()?.reset({ index: 0, routes: [{ name: "Login" }] });
-    } catch {
-      showAlert("Erro", "Não foi possível sair da conta. Tente novamente.");
+      resetToRoot(navigation, "Login");
+    } catch (e) {
+      logError("Não foi possível sair da conta. Tente novamente.", e);
+      showAlert("Erro", "Não foi possível sair da conta. Tente novamente." + errorSuffix(e));
     } finally {
       setLoggingOut(false);
     }
@@ -293,6 +292,11 @@ export default function MaisScreen() {
 
       const { uri } = await Print.printToFileAsync({ html });
 
+      // No iOS a tela de compartilhar pode não abrir por cima de um Modal aberto:
+      // fecha a janela do período e espera a animação terminar antes de compartilhar
+      setReportModalVisible(false);
+      await new Promise((resolve) => setTimeout(resolve, 450));
+
       const isAvailable = await Sharing.isAvailableAsync();
       if (isAvailable) {
         await Sharing.shareAsync(uri, {
@@ -303,10 +307,9 @@ export default function MaisScreen() {
       } else {
         showAlert("Relatório gerado", `Arquivo salvo em: ${uri}`, "checkmark-circle", VERDE);
       }
-
-      setReportModalVisible(false);
     } catch (error) {
-      showAlert("Erro", "Não foi possível gerar o relatório. Tente novamente.");
+      logError("Gerar relatório", error);
+      showAlert("Erro", "Não foi possível gerar o relatório. Tente novamente." + errorSuffix(error));
     } finally {
       setGeneratingReport(false);
     }
@@ -462,6 +465,7 @@ export default function MaisScreen() {
             </TouchableOpacity>
           </View>
         </View>
+        {modalAlert}
       </Modal>
 
       {/* Modal Customizado — Confirmação de Logout */}
@@ -500,34 +504,11 @@ export default function MaisScreen() {
             </View>
           </View>
         </View>
+        {modalAlert}
       </Modal>
 
       {/* Modal de Alerta Padronizado */}
-      <Modal
-        visible={alertModalVisible}
-        animationType="fade"
-        transparent
-        onRequestClose={() => setAlertModalVisible(false)}
-      >
-        <View style={styles.modalOverlayCenter}>
-          <View style={styles.customInfoModalContent}>
-            <View style={{ marginBottom: 12 }}>
-              <Ionicons name={alertModalIcon as any} size={48} color={alertModalColor} />
-            </View>
-            <Text style={styles.infoModalTitle}>{alertModalTitle}</Text>
-            <Text style={styles.infoModalDescription}>{alertModalMessage}</Text>
-            <TouchableOpacity
-              style={[
-                styles.primaryModalButton,
-                { backgroundColor: alertModalColor === VERMELHO ? VERMELHO : AZUL },
-              ]}
-              onPress={() => setAlertModalVisible(false)}
-            >
-              <Text style={styles.primaryModalButtonText}>Entendi</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
+      {rootAlert}
     </ScrollView>
   );
 }

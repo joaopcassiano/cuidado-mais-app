@@ -12,6 +12,8 @@ import {
   Modal,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { useAppAlert } from "../components/AppAlert";
+import { isPhoneEmpty, isValidBirthDate } from "../utils/validation";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import type { RootStackParamList } from "../navigation/AppNavigator";
 import { Dropdown } from "react-native-element-dropdown";
@@ -39,19 +41,9 @@ export default function CreateElderlyProfileScreen({
   const [avatarId, setAvatarId] = useState("");
 
   // Estados do Modal de Alerta Customizado Padronizado
-  const [alertModalVisible, setAlertModalVisible] = useState(false);
-  const [alertModalTitle, setAlertModalTitle] = useState("");
-  const [alertModalMessage, setAlertModalMessage] = useState("");
-  const [alertModalIcon, setAlertModalIcon] = useState<string>("alert-circle");
-  const [alertModalColor, setAlertModalColor] = useState<string>(VERMELHO);
 
-  function showAlert(title: string, message: string, icon = "alert-circle", color = VERMELHO) {
-    setAlertModalTitle(title);
-    setAlertModalMessage(message);
-    setAlertModalIcon(icon);
-    setAlertModalColor(color);
-    setAlertModalVisible(true);
-  }
+  // Aviso padronizado do app (aparece também por cima dos formulários abertos)
+  const { showAlert, rootAlert } = useAppAlert(false);
 
   const genderOptions = [
     { label: "Masculino", value: "Masculino" },
@@ -133,16 +125,18 @@ export default function CreateElderlyProfileScreen({
       return;
     }
 
-    if (birthDate.length < 10) {
+    if (!isValidBirthDate(birthDate)) {
       showAlert(
         "Data inválida",
-        "Por favor, digite a data de nascimento completa no formato DD/MM/AAAA."
+        "Digite uma data de nascimento real no formato DD/MM/AAAA (ex: 15/03/1945)."
       );
       return;
     }
 
+    // Telefone é opcional: só valida se a pessoa digitou algo além do "+55"
+    const phoneEmpty = isPhoneEmpty(phone);
     const rawPhoneDigits = phone.replace(/\D/g, "");
-    if (phone.trim() !== "" && rawPhoneDigits.length > 0 && rawPhoneDigits.length < 12) {
+    if (!phoneEmpty && rawPhoneDigits.length < 12) {
       showAlert(
         "Telefone incompleto",
         "Por favor, insira o telefone completo com DDD e os 9 dígitos."
@@ -156,7 +150,7 @@ export default function CreateElderlyProfileScreen({
         name,
         birthDate,
         gender,
-        phone,
+        phone: phoneEmpty ? "" : phone,
         notes,
         avatarId,
       },
@@ -315,31 +309,7 @@ export default function CreateElderlyProfileScreen({
         </TouchableOpacity>
 
         {/* Modal de Alerta Customizado Padronizado */}
-        <Modal
-          visible={alertModalVisible}
-          animationType="fade"
-          transparent
-          onRequestClose={() => setAlertModalVisible(false)}
-        >
-          <View style={styles.modalOverlayCenter}>
-            <View style={styles.customModalContent}>
-              <View style={styles.alertIconContainer}>
-                <Ionicons name={alertModalIcon as any} size={48} color={alertModalColor} />
-              </View>
-              <Text style={styles.customModalTitle}>{alertModalTitle}</Text>
-              <Text style={styles.customModalDescription}>{alertModalMessage}</Text>
-              <TouchableOpacity
-                style={[
-                  styles.primaryModalButton,
-                  { backgroundColor: alertModalColor === VERMELHO ? VERMELHO : AZUL },
-                ]}
-                onPress={() => setAlertModalVisible(false)}
-              >
-                <Text style={styles.primaryModalButtonText}>Entendi</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </Modal>
+        {rootAlert}
       </ScrollView>
     </KeyboardAvoidingView>
   );

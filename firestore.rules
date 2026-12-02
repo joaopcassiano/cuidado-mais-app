@@ -1,8 +1,9 @@
 rules_version = '2';
 
-// Regras sugeridas para o Cuidado+.
+// Regras do Cuidado+.
 // Para aplicar: Firebase Console > Firestore Database > Regras > colar este conteúdo > Publicar.
-// Todas as leituras e escritas exigem usuário logado.
+// Cada família só enxerga os próprios dados: os dados de um idoso só podem ser
+// lidos e alterados pelos cuidadores que estão em caregiverIds dele.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -10,17 +11,24 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    // Perfil do cuidador: qualquer cuidador logado lê (lista de familiares),
-    // mas só o próprio dono altera.
+    // O usuário logado é cuidador deste idoso?
+    function isCaregiverOf(patientId) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/patients/$(patientId))
+        && request.auth.uid in get(/databases/$(database)/documents/patients/$(patientId)).data.caregiverIds;
+    }
+
+    // Perfil do cuidador: qualquer cuidador logado lê (nome na lista de familiares),
+    // mas só o próprio dono cria e altera.
     match /caregivers/{uid} {
       allow read: if signedIn();
       allow create, update: if signedIn() && request.auth.uid == uid;
       allow delete: if false;
     }
 
-    // Idosos: leitura para logados (necessária para buscar pelo código de acesso).
+    // Idosos: só os cuidadores do idoso leem.
     match /patients/{patientId} {
-      allow read: if signedIn();
+      allow get, list: if signedIn() && request.auth.uid in resource.data.caregiverIds;
 
       // Quem cria o perfil precisa estar na lista de cuidadores
       allow create: if signedIn()
@@ -40,11 +48,33 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Dados do dia a dia do idoso
+    // Códigos de acesso: o ID do documento é o código e ele guarda { patientId }.
+    // Quem SABE o código consegue ler esse documento; ninguém consegue listar todos.
+    match /accessCodes/{code} {
+      allow get: if signedIn();
+      allow list: if false;
+
+      // Só um cuidador do idoso registra o código, e o código precisa ser o do idoso
+      allow create: if isCaregiverOf(request.resource.data.patientId)
+        && request.resource.data.keys().hasOnly(['patientId'])
+        && get(/databases/$(database)/documents/patients/$(request.resource.data.patientId)).data.accessCode == code;
+
+      allow update, delete: if false;
+    }
+
+    // Dados do dia a dia do idoso: só os cuidadores dele.
     match /{collection}/{docId} {
-      allow read, write: if signedIn()
-        && collection in ['medications', 'medicationLogs', 'activities', 'activityLogs',
-                          'consultations', 'emergencyContacts', 'timelineEvents'];
+      function isRoutine() {
+        return collection in ['medications', 'medicationLogs', 'activities', 'activityLogs',
+                              'consultations', 'emergencyContacts', 'timelineEvents'];
+      }
+
+      allow read, delete: if isRoutine() && isCaregiverOf(resource.data.patientId);
+      allow create: if isRoutine() && isCaregiverOf(request.resource.data.patientId);
+      // Ao editar, o registro não pode ser "transferido" para outro idoso
+      allow update: if isRoutine()
+        && isCaregiverOf(resource.data.patientId)
+        && request.resource.data.patientId == resource.data.patientId;
     }
   }
 }

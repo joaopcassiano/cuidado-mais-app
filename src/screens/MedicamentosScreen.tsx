@@ -8,12 +8,12 @@ import {
   TouchableOpacity,
   TextInput,
   ActivityIndicator,
-  Modal,
   FlatList,
   Pressable,
   KeyboardAvoidingView,
   Platform,
 } from "react-native";
+import Modal from "../components/FramedModal";
 import { Ionicons } from "@expo/vector-icons";
 import { useAppAlert } from "../components/AppAlert";
 import { Dropdown } from "react-native-element-dropdown";
@@ -397,9 +397,10 @@ export default function MedicamentosScreen() {
     (m) => m.status === "active" && (!m.daysOfWeek || m.daysOfWeek.includes(todayWeekday()))
   );
 
-  const todayDoses: DoseItem[] = activeMeds.flatMap((m) =>
-    m.times.map((t) => ({ medicationId: m.id, name: m.name, reason: m.reason, time: t }))
-  );
+  // Doses do dia em ordem de horário
+  const todayDoses: DoseItem[] = activeMeds
+    .flatMap((m) => (m.times ?? []).map((t) => ({ medicationId: m.id, name: m.name, reason: m.reason, time: t })))
+    .sort((a, b) => a.time.localeCompare(b.time));
 
   const agora = agoraHHMM();
   const tomados = todayDoses.filter((d) => todayLogs[`${d.medicationId}_${d.time}`] === "taken").length;

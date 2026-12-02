@@ -6,8 +6,8 @@ import {
   ScrollView,
   TouchableOpacity,
   ActivityIndicator,
-  Modal,
 } from "react-native";
+import Modal from "../components/FramedModal";
 import { Ionicons } from "@expo/vector-icons";
 import { useAppAlert } from "../components/AppAlert";
 import { useNavigation, useFocusEffect } from "@react-navigation/native";

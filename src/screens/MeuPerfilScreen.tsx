@@ -8,11 +8,11 @@ import {
   TouchableOpacity,
   TextInput,
   ActivityIndicator,
-  Modal,
   Pressable,
   KeyboardAvoidingView,
   Platform,
 } from "react-native";
+import Modal from "../components/FramedModal";
 import { Ionicons } from "@expo/vector-icons";
 import { useAppAlert } from "../components/AppAlert";
 import { isPhoneEmpty, isValidBirthDate } from "../utils/validation";
@@ -400,7 +400,7 @@ export default function MeuPerfilScreen() {
         </TouchableOpacity>
       </View>
 
-      <Text style={styles.sectionLabel}>Informações pessoais</Text>
+      <Text style={styles.sectionLabel}>Seus dados</Text>
       <View style={styles.infoCard}>
         <TouchableOpacity style={styles.infoRow} onPress={() => setEditCaregiverVisible(true)}>
           <Ionicons name="calendar-outline" size={20} color={ROXO} />

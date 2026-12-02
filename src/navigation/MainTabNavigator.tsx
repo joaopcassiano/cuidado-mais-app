@@ -1,4 +1,5 @@
 import React from "react";
+import { Platform } from "react-native";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { Ionicons } from "@expo/vector-icons";
 import HomeStackNavigator from "./HomeStackNavigator";
@@ -27,6 +28,15 @@ const ICONS: Record<keyof MainTabParamList, keyof typeof Ionicons.glyphMap> = {
   Mais: "ellipsis-horizontal-outline",
 };
 
+// "Atividades Físicas" e "Medicamentos" não cabem embaixo do ícone em celulares estreitos
+const TAB_LABELS: Record<keyof MainTabParamList, string> = {
+  Início: "Início",
+  "Atividades Físicas": "Atividades",
+  Medicamentos: "Remédios",
+  Consultas: "Consultas",
+  Mais: "Mais",
+};
+
 export default function MainTabNavigator() {
   return (
     <Tab.Navigator
@@ -34,6 +44,12 @@ export default function MainTabNavigator() {
         headerShown: false,
         tabBarActiveTintColor: AZUL,
         tabBarInactiveTintColor: "#8A93A6",
+        // Rótulo curto embaixo do ícone (o nome da rota continua o mesmo)
+        tabBarLabel: TAB_LABELS[route.name as keyof MainTabParamList],
+        tabBarLabelStyle: { fontSize: 11, fontWeight: "600" },
+        // Na web a barra não tem área segura: altura fixa para o rótulo não encostar na borda.
+        // No celular a navegação calcula a altura (inclusive a área do iPhone).
+        ...(Platform.OS === "web" ? { tabBarStyle: { height: 72, paddingTop: 6, paddingBottom: 10 } } : {}),
         tabBarIcon: ({ color, size }) => (
           <Ionicons
             name={ICONS[route.name as keyof MainTabParamList]}

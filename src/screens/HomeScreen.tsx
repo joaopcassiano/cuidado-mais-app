@@ -8,7 +8,6 @@ import {
   TouchableOpacity,
   TextInput,
   ActivityIndicator,
-  Modal,
   FlatList,
   Pressable,
   KeyboardAvoidingView,
@@ -16,6 +15,7 @@ import {
   Share,
   Linking,
 } from "react-native";
+import Modal from "../components/FramedModal";
 import { Ionicons } from "@expo/vector-icons";
 import { useAppAlert } from "../components/AppAlert";
 import { Dropdown } from "react-native-element-dropdown";
@@ -529,7 +529,9 @@ export default function HomeScreen() {
         if (isToday) {
           setNextConsultationText(`${consName} às ${nextUpcomingCons.time || ""}`);
         } else {
-          setNextConsultationText(`${consName}\n${consDateFormatted} às ${nextUpcomingCons.time || ""}`);
+          // Data curta (dd/mm) para caber no cartão junto com o horário
+          const shortDate = consDateFormatted.split("/").slice(0, 2).join("/");
+          setNextConsultationText(`${consName}\n${shortDate} às ${nextUpcomingCons.time || ""}`);
         }
       }
     } catch {
@@ -804,7 +806,7 @@ export default function HomeScreen() {
           </View>
           <View style={styles.shortcutBottomRow}>
             <Text style={[styles.shortcutStatusText, { color: AZUL }]}>{medicationStatusText}</Text>
-            <Ionicons name="chevron-forward" size={14} color={VERDE} />
+            <Ionicons name="chevron-forward" size={14} color={AZUL} />
           </View>
         </TouchableOpacity>
 

@@ -8,12 +8,12 @@ import {
   TouchableOpacity,
   TextInput,
   ActivityIndicator,
-  Modal,
   FlatList,
   Pressable,
   KeyboardAvoidingView,
   Platform,
 } from "react-native";
+import Modal from "../components/FramedModal";
 import { Ionicons } from "@expo/vector-icons";
 import { useAppAlert } from "../components/AppAlert";
 import { Dropdown } from "react-native-element-dropdown";
@@ -417,8 +417,10 @@ export default function AtividadesScreen() {
   const formattedDate = patient ? formatDisplayDate(patient.birthDate) : "";
   const familiaresCount = patient?.caregiverIds?.length ?? 0;
 
-  const todayActivities = activities.filter((a) => (a.daysOfWeek ?? []).includes(todayWeekday()));
-  const otherDaysActivities = activities.filter((a) => !(a.daysOfWeek ?? []).includes(todayWeekday()));
+  // Em ordem de horário (09:00 antes de 16:00)
+  const byTime = (a: ActivityItem, b: ActivityItem) => (a.time || "").localeCompare(b.time || "");
+  const todayActivities = activities.filter((a) => (a.daysOfWeek ?? []).includes(todayWeekday())).sort(byTime);
+  const otherDaysActivities = activities.filter((a) => !(a.daysOfWeek ?? []).includes(todayWeekday())).sort(byTime);
   const sortDays = (days: string[] = []) =>
     [...days].sort((a, b) => DIAS_SEMANA.indexOf(a) - DIAS_SEMANA.indexOf(b));
   const concluidas = todayActivities.filter((a) => todayLogs[a.id] === "completed").length;

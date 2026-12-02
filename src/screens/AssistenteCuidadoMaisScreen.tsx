@@ -113,10 +113,32 @@ export default function AssistenteCuidadoMaisScreen() {
 
   async function loadData() {
     try {
-      // 1. USUÁRIO LOGADO E TODOS OS IDOSOS VINCULADOS
       const currentUid = auth.currentUser?.uid;
-      if (currentUid) {
-        const currentUserSnap = await getDoc(doc(db, "caregivers", currentUid));
+
+      // Todos os pedidos ao banco saem juntos (antes eram nove, um depois do outro,
+      // e a tela demorava a abrir no celular)
+      const outrosIdososPromise = currentUid
+        ? getDocs(query(collection(db, "patients"), where("caregiverIds", "array-contains", currentUid))).catch(
+            (err) => {
+              console.log("Erro ao buscar todos os pacientes:", err);
+              return null;
+            }
+          )
+        : Promise.resolve(null);
+      const hojeChaves = [todayKeyISO(), todayKeyBR()];
+      const [preUser, patientSnap, medsSnap, medLogsSnap, actSnap, actLogsSnap, consultSnap] = await Promise.all([
+        currentUid ? getDoc(doc(db, "caregivers", currentUid)) : Promise.resolve(null),
+        getDoc(doc(db, "patients", patientId)),
+        getDocs(query(collection(db, "medications"), where("patientId", "==", patientId), where("status", "==", "active"))),
+        getDocs(query(collection(db, "medicationLogs"), where("patientId", "==", patientId), where("date", "in", hojeChaves))),
+        getDocs(query(collection(db, "activities"), where("patientId", "==", patientId))),
+        getDocs(query(collection(db, "activityLogs"), where("patientId", "==", patientId), where("date", "in", hojeChaves))),
+        getDocs(query(collection(db, "consultations"), where("patientId", "==", patientId), where("status", "==", "scheduled"))),
+      ]);
+
+      // 1. USUÁRIO LOGADO E TODOS OS IDOSOS VINCULADOS
+      if (currentUid && preUser) {
+        const currentUserSnap = preUser;
         if (currentUserSnap.exists()) {
           const uData = currentUserSnap.data();
           setCurrentUserName(
@@ -126,22 +148,14 @@ export default function AssistenteCuidadoMaisScreen() {
           setCurrentUserName(auth.currentUser.displayName);
         }
 
-        // Busca todos os pacientes vinculados ao cuidador
-        try {
-          const allPatientsQuery = query(
-            collection(db, "patients"),
-            where("caregiverIds", "array-contains", currentUid)
-          );
-          const allPatientsSnap = await getDocs(allPatientsQuery);
-          const patientsNames = allPatientsSnap.docs.map((d) => d.data().name || "Idoso sem nome");
-          setAllPatientsList(patientsNames);
-        } catch (err) {
-          console.log("Erro ao buscar todos os pacientes:", err);
+        // Todos os pacientes vinculados ao cuidador (já pedido lá em cima, junto com os outros)
+        const allPatientsSnap = await outrosIdososPromise;
+        if (allPatientsSnap) {
+          setAllPatientsList(allPatientsSnap.docs.map((d) => d.data().name || "Idoso sem nome"));
         }
       }
 
       // 2. DADOS DO PACIENTE ATUAL
-      const patientSnap = await getDoc(doc(db, "patients", patientId));
       let patientData: PatientData | null = null;
       if (patientSnap.exists()) {
         patientData = patientSnap.data() as PatientData;
@@ -152,20 +166,8 @@ export default function AssistenteCuidadoMaisScreen() {
       const allUpcomingRemindersToday: ReminderItem[] = [];
 
       // 3. MEDICAMENTOS E LOGS
-      const medsQuery = query(
-        collection(db, "medications"),
-        where("patientId", "==", patientId),
-        where("status", "==", "active")
-      );
-      const medsSnap = await getDocs(medsQuery);
       const activeMeds = medsSnap.docs.map((d) => ({ id: d.id, ...(d.data() as any) }));
 
-      const medLogsQuery = query(
-        collection(db, "medicationLogs"),
-        where("patientId", "==", patientId),
-        where("date", "in", [todayKeyISO(), todayKeyBR()])
-      );
-      const medLogsSnap = await getDocs(medLogsQuery);
       const medLogs = medLogsSnap.docs.map((d) => d.data() as any);
 
       const takenLogsKeys = new Set(
@@ -201,19 +203,8 @@ export default function AssistenteCuidadoMaisScreen() {
       });
 
       // 4. ATIVIDADES
-      const actQuery = query(
-        collection(db, "activities"),
-        where("patientId", "==", patientId)
-      );
-      const actSnap = await getDocs(actQuery);
       const activitiesList = actSnap.docs.map((d) => ({ id: d.id, ...(d.data() as any) }));
 
-      const actLogsQuery = query(
-        collection(db, "activityLogs"),
-        where("patientId", "==", patientId),
-        where("date", "in", [todayKeyISO(), todayKeyBR()])
-      );
-      const actLogsSnap = await getDocs(actLogsQuery);
       const activityLogs = actLogsSnap.docs.map((d) => d.data() as any);
       const doneActIds = new Set(
         activityLogs
@@ -235,12 +226,6 @@ export default function AssistenteCuidadoMaisScreen() {
         });
 
       // 5. CONSULTAS
-      const consultQuery = query(
-        collection(db, "consultations"),
-        where("patientId", "==", patientId),
-        where("status", "==", "scheduled")
-      );
-      const consultSnap = await getDocs(consultQuery);
       setConsultationsScheduled(consultSnap.size);
 
       const consultListText: string[] = [];

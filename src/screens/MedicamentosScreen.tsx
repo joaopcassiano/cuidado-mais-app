@@ -183,36 +183,29 @@ export default function MedicamentosScreen() {
   const [saving, setSaving] = useState(false);
 
   async function loadData() {
+    let pData: PatientData | null = null;
     try {
-      const patientSnap = await getDoc(doc(db, "patients", patientId));
-      if (patientSnap.exists()) {
-        const pData = patientSnap.data() as PatientData;
-        setPatient(pData);
+      // Os três pedidos saem juntos (antes era um depois do outro, mais lento no celular)
+      const [patientSnap, snapshot, logsSnapshot] = await Promise.all([
+        getDoc(doc(db, "patients", patientId)),
+        getDocs(query(collection(db, "medications"), where("patientId", "==", patientId))),
+        getDocs(
+          query(
+            collection(db, "medicationLogs"),
+            where("patientId", "==", patientId),
+            where("date", "==", todayKeyISO())
+          )
+        ),
+      ]);
 
-        const caregiverDocs = await Promise.all(
-          (pData.caregiverIds ?? []).map((id) => getDoc(doc(db, "caregivers", id)))
-        );
-        const caregiversList = caregiverDocs
-          .filter((d) => d.exists())
-          .map((d) => ({
-            id: d.id,
-            name: (d.data() as any).name,
-            vinculo: (d.data() as any).vinculo,
-          }));
-        setCaregivers(caregiversList);
+      if (patientSnap.exists()) {
+        pData = patientSnap.data() as PatientData;
+        setPatient(pData);
       }
 
-      const q = query(collection(db, "medications"), where("patientId", "==", patientId));
-      const snapshot = await getDocs(q);
       const list = snapshot.docs.map((d) => ({ id: d.id, ...(d.data() as any) })) as MedicationItem[];
       setMedications(list);
 
-      const logsQuery = query(
-        collection(db, "medicationLogs"),
-        where("patientId", "==", patientId),
-        where("date", "==", todayKeyISO())
-      );
-      const logsSnapshot = await getDocs(logsQuery);
       const logsMap: Record<string, LogStatus> = {};
       logsSnapshot.docs.forEach((d) => {
         const data = d.data();
@@ -221,6 +214,18 @@ export default function MedicamentosScreen() {
       setTodayLogs(logsMap);
     } finally {
       setLoading(false);
+    }
+
+    // Familiares (usados só na janela "Familiares"): carregam depois, sem segurar a tela
+    if (pData) {
+      const caregiverDocs = await Promise.all(
+        (pData.caregiverIds ?? []).map((id) => getDoc(doc(db, "caregivers", id)))
+      );
+      setCaregivers(
+        caregiverDocs
+          .filter((d) => d.exists())
+          .map((d) => ({ id: d.id, name: (d.data() as any).name, vinculo: (d.data() as any).vinculo }))
+      );
     }
   }
 

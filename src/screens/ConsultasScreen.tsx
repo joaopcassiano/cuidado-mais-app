@@ -183,31 +183,39 @@ export default function ConsultasScreen() {
   const [saving, setSaving] = useState(false);
 
   async function loadData() {
+    let pData: PatientData | null = null;
     try {
-      const patientSnap = await getDoc(doc(db, "patients", patientId));
-      if (patientSnap.exists()) {
-        const pData = patientSnap.data() as PatientData;
-        setPatient(pData);
+      // Os dois pedidos saem juntos (antes era um depois do outro, mais lento no celular)
+      const [patientSnap, snapshot] = await Promise.all([
+        getDoc(doc(db, "patients", patientId)),
+        getDocs(query(collection(db, "consultations"), where("patientId", "==", patientId))),
+      ]);
 
-        const caregiverDocs = await Promise.all(
-          (pData.caregiverIds ?? []).map((id) => getDoc(doc(db, "caregivers", id)))
-        );
-        const caregiversList = caregiverDocs
-          .filter((d) => d.exists())
-          .map((d) => ({
-            id: d.id,
-            name: (d.data() as any).name,
-            vinculo: (d.data() as any).vinculo,
-          }));
-        setCaregivers(caregiversList);
+      if (patientSnap.exists()) {
+        pData = patientSnap.data() as PatientData;
+        setPatient(pData);
       }
 
-      const q = query(collection(db, "consultations"), where("patientId", "==", patientId));
-      const snapshot = await getDocs(q);
-      const list = snapshot.docs.map((d) => ({ id: d.id, ...(d.data() as any) })) as ConsultationItem[];
+      // Consultas antigas podem estar sem algum campo: completa com texto vazio para a tela não quebrar
+      const list = snapshot.docs.map((d) => {
+        const c = d.data() as any;
+        return { ...c, id: d.id, date: c.date ?? "", time: c.time ?? "", specialty: c.specialty ?? "", location: c.location ?? "" };
+      }) as ConsultationItem[];
       setConsultations(list);
     } finally {
       setLoading(false);
+    }
+
+    // Familiares (usados só na janela "Familiares"): carregam depois, sem segurar a tela
+    if (pData) {
+      const caregiverDocs = await Promise.all(
+        (pData.caregiverIds ?? []).map((id) => getDoc(doc(db, "caregivers", id)))
+      );
+      setCaregivers(
+        caregiverDocs
+          .filter((d) => d.exists())
+          .map((d) => ({ id: d.id, name: (d.data() as any).name, vinculo: (d.data() as any).vinculo }))
+      );
     }
   }
 

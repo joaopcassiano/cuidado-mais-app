@@ -3,7 +3,8 @@
   <head>
     <meta charset="utf-8" />
     <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
+    <!-- maximum-scale=1: o Safari do iPhone não dá zoom sozinho ao tocar num campo de texto -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, shrink-to-fit=no" />
     <title>%WEB_TITLE%</title>
     <!-- The `react-native-web` recommended style reset: https://necolas.github.io/react-native-web/docs/setup/#root-element -->
     <style id="expo-reset">
@@ -21,6 +22,15 @@
         display: flex;
         height: 100%;
         flex: 1;
+      }
+      /* Sem o contorno azul do navegador ao tocar num campo de texto
+         (a própria caixa do app já mostra onde se está digitando) */
+      input:focus,
+      textarea:focus,
+      input:focus-visible,
+      textarea:focus-visible {
+        outline: none !important;
+        box-shadow: none !important;
       }
     </style>
 

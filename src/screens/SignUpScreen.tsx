@@ -8,6 +8,8 @@ import {
   ScrollView,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { signOut } from "firebase/auth";
+import { auth } from "../services/firebaseConfig";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import type { RootStackParamList } from "../navigation/AppNavigator";
 
@@ -18,6 +20,20 @@ const AZUL_ESCURO = "#0F3B99";
 const VERDE = "#2E9E5B";
 
 export default function SignUpScreen({ navigation }: Props) {
+  // Logado mas sem idoso vinculado: as mesmas opções vinculam a conta atual
+  const loggedUser = auth.currentUser;
+
+  async function handleBack() {
+    if (loggedUser) {
+      // Voltar aqui significa sair dessa conta e voltar ao login
+      await signOut(auth).catch(() => {});
+      navigation.reset({ index: 0, routes: [{ name: "Login" }] });
+      return;
+    }
+    if (navigation.canGoBack()) navigation.goBack();
+    else navigation.reset({ index: 0, routes: [{ name: "Login" }] });
+  }
+
   return (
     <ScrollView
       contentContainerStyle={styles.container}
@@ -26,15 +42,17 @@ export default function SignUpScreen({ navigation }: Props) {
       <View style={styles.topBlock}>
         <TouchableOpacity
           style={styles.backButton}
-          onPress={() => navigation.goBack()}
+          onPress={handleBack}
           activeOpacity={0.7}
         >
-          <Ionicons name="chevron-back" size={22} color={AZUL} />
+          <Ionicons name={loggedUser ? "log-out-outline" : "chevron-back"} size={22} color={AZUL} />
         </TouchableOpacity>
 
-        <Text style={styles.title}>Cadastro</Text>
+        <Text style={styles.title}>{loggedUser ? "Quase lá" : "Cadastro"}</Text>
         <Text style={styles.subtitle}>
-          Para começar, escolha uma das{"\n"}opções abaixo:
+          {loggedUser
+            ? `Sua conta (${loggedUser.email ?? ""}) ainda não\nacompanha nenhum idoso. Escolha uma opção:`
+            : "Para começar, escolha uma das\nopções abaixo:"}
         </Text>
 
         <TouchableOpacity

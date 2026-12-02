@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import {
   View,
   Text,
@@ -15,8 +15,9 @@ import {
   Platform,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { useAppAlert } from "../components/AppAlert";
 import { Dropdown } from "react-native-element-dropdown";
-import { useNavigation } from "@react-navigation/native";
+import { useNavigation, useFocusEffect } from "@react-navigation/native";
 import {
   collection,
   query,
@@ -31,6 +32,7 @@ import {
   serverTimestamp,
 } from "firebase/firestore";
 import { db } from "../services/firebaseConfig";
+import { logError, errorSuffix } from "../utils/errors";
 import { usePatient } from "../context/PatientContext";
 import { todayKeyISO, todayWeekday } from "../utils/dateKeys";
 
@@ -157,19 +159,9 @@ export default function MedicamentosScreen() {
   const [deleteModalVisible, setDeleteModalVisible] = useState(false);
 
   // Estados do Modal de Alerta Padronizado
-  const [alertModalVisible, setAlertModalVisible] = useState(false);
-  const [alertModalTitle, setAlertModalTitle] = useState("");
-  const [alertModalMessage, setAlertModalMessage] = useState("");
-  const [alertModalIcon, setAlertModalIcon] = useState<string>("alert-circle");
-  const [alertModalColor, setAlertModalColor] = useState<string>(VERMELHO);
 
-  function showAlert(title: string, message: string, icon = "alert-circle", color = VERMELHO) {
-    setAlertModalTitle(title);
-    setAlertModalMessage(message);
-    setAlertModalIcon(icon);
-    setAlertModalColor(color);
-    setAlertModalVisible(true);
-  }
+  // Aviso padronizado do app (aparece também por cima dos formulários abertos)
+  const { showAlert, rootAlert, modalAlert } = useAppAlert(infoModalVisible || familyModalVisible || addModalVisible || confirmModalVisible || deleteModalVisible);
 
   const [selectedDose, setSelectedDose] = useState<DoseItem | null>(null);
   const [deletingMedication, setDeletingMedication] = useState<MedicationItem | null>(null);
@@ -232,9 +224,12 @@ export default function MedicamentosScreen() {
     }
   }
 
-  useEffect(() => {
-    loadData();
-  }, [patientId]);
+  // Recarrega sempre que a tela ganha foco (os dados podem ter mudado em outra tela ou outro aparelho)
+  useFocusEffect(
+    useCallback(() => {
+      loadData().catch((e) => logError("Carregar dados (MedicamentosScreen)", e));
+    }, [patientId])
+  );
 
   function resetForm() {
     setName("");
@@ -272,8 +267,19 @@ export default function MedicamentosScreen() {
   }
 
   async function handleSaveMedication() {
-    if (!name || !dosage || !form || times.length === 0 || selectedDays.length === 0) {
-      showAlert("Atenção", "Preencha nome, dosagem, forma, selecione os dias e adicione ao menos um horário.");
+    // Se a hora e o minuto foram escolhidos mas o "+" não foi tocado, inclui esse horário
+    const pendingTime = hora && minuto ? `${hora}:${minuto}` : null;
+    const finalTimes =
+      pendingTime && !times.includes(pendingTime) ? [...times, pendingTime].sort() : times;
+
+    const missing: string[] = [];
+    if (!name) missing.push("nome");
+    if (!dosage) missing.push("dosagem");
+    if (!form) missing.push("forma");
+    if (finalTimes.length === 0) missing.push("horário (escolha hora e minuto e toque no +)");
+    if (selectedDays.length === 0) missing.push("dias da semana");
+    if (missing.length > 0) {
+      showAlert("Atenção", `Falta preencher: ${missing.join(", ")}.`);
       return;
     }
     setSaving(true);
@@ -284,7 +290,7 @@ export default function MedicamentosScreen() {
         dosage: capitalizeWords(dosage.trim()),
         form,
         reason: reason ? capitalizeWords(reason.trim()) : null,
-        times,
+        times: finalTimes,
         daysOfWeek: selectedDays,
         notes: notes ? capitalizeWords(notes.trim()) : null,
         startDate: startDate || null,
@@ -295,8 +301,9 @@ export default function MedicamentosScreen() {
       setAddModalVisible(false);
       await loadData();
       refreshNotifications();
-    } catch {
-      showAlert("Erro", "Não foi possível salvar o medicamento. Tente novamente.");
+    } catch (e) {
+      logError("Não foi possível salvar o medicamento. Tente novamente.", e);
+      showAlert("Erro", "Não foi possível salvar o medicamento. Tente novamente." + errorSuffix(e));
     } finally {
       setSaving(false);
     }
@@ -323,8 +330,9 @@ export default function MedicamentosScreen() {
       setConfirmModalVisible(false);
       setSelectedDose(null);
       await loadData();
-    } catch {
-      showAlert("Erro", "Não foi possível confirmar. Tente novamente.");
+    } catch (e) {
+      logError("Não foi possível confirmar. Tente novamente.", e);
+      showAlert("Erro", "Não foi possível confirmar. Tente novamente." + errorSuffix(e));
     } finally {
       setConfirming(false);
     }
@@ -344,8 +352,9 @@ export default function MedicamentosScreen() {
       await deleteDoc(doc(db, "medications", medId));
       await loadData();
       refreshNotifications();
-    } catch {
-      showAlert("Erro", "Não foi possível remover o medicamento. Tente novamente.");
+    } catch (e) {
+      logError("Não foi possível remover o medicamento. Tente novamente.", e);
+      showAlert("Erro", "Não foi possível remover o medicamento. Tente novamente." + errorSuffix(e));
     } finally {
       setDeletingId(null);
       setDeletingMedication(null);
@@ -359,8 +368,9 @@ export default function MedicamentosScreen() {
       await updateDoc(doc(db, "medications", medication.id), { status: newStatus });
       await loadData();
       refreshNotifications();
-    } catch {
-      showAlert("Erro", "Não foi possível atualizar o status. Tente novamente.");
+    } catch (e) {
+      logError("Não foi possível atualizar o status. Tente novamente.", e);
+      showAlert("Erro", "Não foi possível atualizar o status. Tente novamente." + errorSuffix(e));
     } finally {
       setTogglingId(null);
     }
@@ -657,6 +667,7 @@ export default function MedicamentosScreen() {
             </TouchableOpacity>
           </View>
         </View>
+        {modalAlert}
       </Modal>
 
       {/* Modal — Familiares conectados */}
@@ -688,6 +699,7 @@ export default function MedicamentosScreen() {
             />
           </View>
         </View>
+        {modalAlert}
       </Modal>
 
       {/* Modal — Adicionar Medicamento */}
@@ -876,6 +888,7 @@ export default function MedicamentosScreen() {
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
+        {modalAlert}
       </Modal>
 
       {/* Modal — Confirmar Tomado / Não Tomado */}
@@ -918,6 +931,7 @@ export default function MedicamentosScreen() {
             </TouchableOpacity>
           </View>
         </View>
+        {modalAlert}
       </Modal>
 
       {/* Modal — Confirmação de Remoção */}
@@ -942,34 +956,11 @@ export default function MedicamentosScreen() {
             </View>
           </View>
         </View>
+        {modalAlert}
       </Modal>
 
       {/* Modal de Alerta Padronizado */}
-      <Modal
-        visible={alertModalVisible}
-        animationType="fade"
-        transparent
-        onRequestClose={() => setAlertModalVisible(false)}
-      >
-        <View style={styles.modalOverlayCenter}>
-          <View style={styles.customInfoModalContent}>
-            <View style={styles.dangerIconContainer}>
-              <Ionicons name={alertModalIcon as any} size={48} color={alertModalColor} />
-            </View>
-            <Text style={styles.infoModalTitle}>{alertModalTitle}</Text>
-            <Text style={styles.infoModalDescription}>{alertModalMessage}</Text>
-            <TouchableOpacity
-              style={[
-                styles.primaryModalButton,
-                { backgroundColor: alertModalColor === VERMELHO ? VERMELHO : AZUL },
-              ]}
-              onPress={() => setAlertModalVisible(false)}
-            >
-              <Text style={styles.primaryModalButtonText}>Entendi</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
+      {rootAlert}
     </ScrollView>
   );
 }

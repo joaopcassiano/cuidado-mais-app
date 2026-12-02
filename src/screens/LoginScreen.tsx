@@ -71,8 +71,9 @@ export default function LoginScreen({ navigation }: Props) {
       const snapshot = await getDocs(q);
 
       if (snapshot.empty) {
+        // Conta sem idoso vinculado: leva para criar um perfil ou entrar com código
         setLoading(false);
-        showAlert("Nenhum perfil encontrado", "Sua conta não está vinculada a nenhum idoso ainda.");
+        navigation.reset({ index: 0, routes: [{ name: "SignUp" }] });
         return;
       }
 

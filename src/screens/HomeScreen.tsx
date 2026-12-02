@@ -17,6 +17,7 @@ import {
   Linking,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { useAppAlert } from "../components/AppAlert";
 import { Dropdown } from "react-native-element-dropdown";
 import * as Clipboard from "expo-clipboard";
 import {
@@ -32,6 +33,9 @@ import {
   serverTimestamp,
 } from "firebase/firestore";
 import { auth, db } from "../services/firebaseConfig";
+import { logError, errorSuffix } from "../utils/errors";
+import { ensureAccessCode, findPatientIdByCode } from "../utils/accessCodes";
+import { resetToRoot } from "../utils/navigation";
 import { usePatient } from "../context/PatientContext";
 import { generateAccessCode } from "../utils/generateAccessCode";
 import { todayKeyISO, todayKeyBR, todayWeekday } from "../utils/dateKeys";
@@ -229,7 +233,7 @@ function agoraHHMM(): string {
 
 export default function HomeScreen() {
   const navigation = useNavigation<any>();
-  const { patientId, patientIds, setPatientId, addPatientId } = usePatient();
+  const { patientId, patientIds, setPatientId, addPatientId, removePatientId } = usePatient();
   const [patient, setPatient] = useState<PatientData | null>(null);
   const [caregivers, setCaregivers] = useState<CaregiverData[]>([]);
   const [caregiverName, setCaregiverName] = useState("");
@@ -271,26 +275,62 @@ export default function HomeScreen() {
   const [joiningPatient, setJoiningPatient] = useState(false);
 
   // Estados do Modal de Alerta Padronizado
-  const [alertModalVisible, setAlertModalVisible] = useState(false);
-  const [alertModalTitle, setAlertModalTitle] = useState("");
-  const [alertModalMessage, setAlertModalMessage] = useState("");
-  const [alertModalIcon, setAlertModalIcon] = useState<string>("alert-circle");
-  const [alertModalColor, setAlertModalColor] = useState<string>(VERMELHO);
 
-  function showAlert(title: string, message: string, icon = "alert-circle", color = VERMELHO) {
-    setAlertModalTitle(title);
-    setAlertModalMessage(message);
-    setAlertModalIcon(icon);
-    setAlertModalColor(color);
-    setAlertModalVisible(true);
+  // Aviso padronizado do app (aparece também por cima dos formulários abertos)
+  const { showAlert, rootAlert, modalAlert } = useAppAlert(helpModalVisible || notificationsModalVisible || familyModalVisible || patientSwitcherVisible || addPatientModalVisible || joinCodeModalVisible || successModalVisible);
+
+  // Confirma se o cuidador ainda acompanha o idoso (pela lista de vínculos dele).
+  // Só devolve false com certeza; em caso de dúvida (erro de rede etc.) lança o erro.
+  async function stillCaregiverOf(id: string): Promise<boolean> {
+    const uid = auth.currentUser?.uid;
+    if (!uid) return true;
+    const mine = await getDocs(
+      query(collection(db, "patients"), where("caregiverIds", "array-contains", uid))
+    );
+    return mine.docs.some((d) => d.id === id);
+  }
+
+  // Foi removido deste idoso por outro cuidador: tira o idoso da lista
+  function handleAccessLost() {
+    const remaining = removePatientId(patientId);
+    if (remaining.length === 0) {
+      // Não acompanha mais ninguém: vai para "criar perfil / entrar com código"
+      resetToRoot(navigation, "SignUp");
+    } else {
+      showAlert(
+        "Acesso removido",
+        "Você não acompanha mais um dos idosos. Mostrando o próximo da sua lista.",
+        "information-circle",
+        AZUL
+      );
+    }
   }
 
   async function loadPatientData() {
     try {
-      const snapshot = await getDoc(doc(db, "patients", patientId));
+      let snapshot;
+      try {
+        snapshot = await getDoc(doc(db, "patients", patientId));
+      } catch (e: any) {
+        // Sem permissão para ler: provavelmente foi removido. Confirma antes de agir.
+        if (e?.code === "permission-denied" && !(await stillCaregiverOf(patientId))) {
+          handleAccessLost();
+          return;
+        }
+        throw e;
+      }
+      const uid = auth.currentUser?.uid;
+      const ids: string[] = snapshot.exists() ? (snapshot.data() as any).caregiverIds ?? [] : [];
+      if (uid && !ids.includes(uid) && !(await stillCaregiverOf(patientId))) {
+        handleAccessLost();
+        return;
+      }
+
       if (snapshot.exists()) {
         const data = snapshot.data() as PatientData;
         setPatient(data);
+        // Idosos criados antes desta versão ganham o registro do código aqui
+        ensureAccessCode(patientId, (data as any).accessCode);
 
         const caregiverDocs = await Promise.all(
           (data.caregiverIds ?? []).map((id) => getDoc(doc(db, "caregivers", id)))
@@ -312,11 +352,12 @@ export default function HomeScreen() {
           }
         }
 
+        // Um idoso sem acesso não pode derrubar a lista inteira
         const otherPatientDocs = await Promise.all(
-          patientIds.map((id) => getDoc(doc(db, "patients", id)))
+          patientIds.map((id) => getDoc(doc(db, "patients", id)).catch(() => null))
         );
         const otherPatientsList = otherPatientDocs
-          .filter((d) => d.exists())
+          .filter((d): d is NonNullable<typeof d> => !!d && d.exists())
           .map((d) => ({
             id: d.id,
             name: (d.data() as any).name,
@@ -358,7 +399,9 @@ export default function HomeScreen() {
 
       const pendingActs = todayActs.filter((a) => !doneActIds.has(a.id));
 
-      todayActs.forEach((act) => {
+      // Lista de notificações: só atividades de hoje ainda sem registro (nem concluída, nem ausente)
+      const loggedActIds = new Set(actLogs.map((l: any) => l.activityId));
+      todayActs.filter((a) => !loggedActIds.has(a.id)).forEach((act) => {
         notifs.push({
           id: `act_${act.id}_${act.time}`,
           title: "Atividade Física",
@@ -403,7 +446,8 @@ export default function HomeScreen() {
         .filter((m) => !m.daysOfWeek || m.daysOfWeek.includes(todayWeekday()))
         .flatMap((m) => (m.times || []).map((t: string) => ({ medicationId: m.id, time: t, name: m.name })));
 
-      todayDoses.forEach((dose) => {
+      // Lista de notificações: só doses de hoje ainda sem registro (nem tomada, nem não tomada)
+      todayDoses.filter((d) => !loggedKeys.has(`${d.medicationId}_${d.time}`)).forEach((dose) => {
         notifs.push({
           id: `med_${dose.medicationId}_${dose.time}`,
           title: "Medicamento",
@@ -496,7 +540,7 @@ export default function HomeScreen() {
   // Recarrega os dados sempre que a tela ganha foco
   useFocusEffect(
     useCallback(() => {
-      loadPatientData();
+      loadPatientData().catch((e) => logError("Carregar dados (HomeScreen)", e));
     }, [patientId])
   );
 
@@ -545,6 +589,8 @@ export default function HomeScreen() {
         caregiverIds: [currentUid],
         createdAt: serverTimestamp(),
       });
+      // Registra o código para outros cuidadores poderem entrar com ele
+      await ensureAccessCode(newPatientRef.id, accessCode);
 
       addPatientId(newPatientRef.id);
       resetAddPatientForm();
@@ -555,9 +601,11 @@ export default function HomeScreen() {
       setSuccessAccessCode(accessCode);
       setSuccessAvatarId(newAvatarId);
       setSuccessWasJoin(false);
-      setSuccessModalVisible(true);
+      // No iOS, abrir um Modal enquanto outro ainda fecha faz o novo não aparecer
+      setTimeout(() => setSuccessModalVisible(true), 450);
     } catch (error) {
-      showAlert("Erro", "Não foi possível criar o perfil. Tente novamente.");
+      logError("Criar perfil", error);
+      showAlert("Erro", "Não foi possível criar o perfil. Tente novamente." + errorSuffix(error));
     } finally {
       setSavingNewPatient(false);
     }
@@ -573,26 +621,21 @@ export default function HomeScreen() {
 
     setJoiningPatient(true);
     try {
-      const q = query(
-        collection(db, "patients"),
-        where("accessCode", "==", joinCode.trim().toUpperCase())
-      );
-      const snapshot = await getDocs(q);
+      const foundId = await findPatientIdByCode(joinCode);
 
-      if (snapshot.empty) {
+      if (!foundId) {
         showAlert("Código não encontrado", "Confira o código de acesso e tente novamente.");
         setJoiningPatient(false);
         return;
       }
 
-      const foundDoc = snapshot.docs[0];
-      const foundData = foundDoc.data();
-
-      await updateDoc(doc(db, "patients", foundDoc.id), {
+      // Entra como cuidador primeiro; só então pode ler os dados do idoso
+      await updateDoc(doc(db, "patients", foundId), {
         caregiverIds: arrayUnion(currentUid),
       });
+      const foundData: any = (await getDoc(doc(db, "patients", foundId))).data() ?? {};
 
-      addPatientId(foundDoc.id);
+      addPatientId(foundId);
       setJoinCode("");
       setJoinCodeModalVisible(false);
       setPatientSwitcherVisible(false);
@@ -601,9 +644,10 @@ export default function HomeScreen() {
       setSuccessAccessCode(foundData.accessCode);
       setSuccessAvatarId(foundData.avatarId);
       setSuccessWasJoin(true);
-      setSuccessModalVisible(true);
+      setTimeout(() => setSuccessModalVisible(true), 450);
     } catch (error) {
-      showAlert("Erro", "Não foi possível vincular o perfil. Tente novamente.");
+      logError("Vincular perfil", error);
+      showAlert("Erro", "Não foi possível vincular o perfil. Tente novamente." + errorSuffix(error));
     } finally {
       setJoiningPatient(false);
     }
@@ -836,6 +880,7 @@ export default function HomeScreen() {
             </TouchableOpacity>
           </View>
         </View>
+        {modalAlert}
       </Modal>
 
       {/* Modal — Notificações Recentes */}
@@ -912,6 +957,7 @@ export default function HomeScreen() {
             </TouchableOpacity>
           </View>
         </View>
+        {modalAlert}
       </Modal>
 
       {/* Modal de familiares conectados */}
@@ -943,6 +989,7 @@ export default function HomeScreen() {
             />
           </View>
         </View>
+        {modalAlert}
       </Modal>
 
       {/* Modal de troca / gerenciamento de perfis de idoso */}
@@ -1002,6 +1049,7 @@ export default function HomeScreen() {
             </View>
           </View>
         </View>
+        {modalAlert}
       </Modal>
 
       {/* Modal — criar novo perfil de idoso */}
@@ -1078,6 +1126,7 @@ export default function HomeScreen() {
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
+        {modalAlert}
       </Modal>
 
       {/* Modal — entrar com código de acesso */}
@@ -1112,6 +1161,7 @@ export default function HomeScreen() {
             </TouchableOpacity>
           </View>
         </KeyboardAvoidingView>
+        {modalAlert}
       </Modal>
 
       {/* Popup de sucesso */}
@@ -1168,34 +1218,11 @@ export default function HomeScreen() {
             </TouchableOpacity>
           </View>
         </View>
+        {modalAlert}
       </Modal>
 
       {/* Modal de Alerta Customizado Padronizado */}
-      <Modal
-        visible={alertModalVisible}
-        animationType="fade"
-        transparent
-        onRequestClose={() => setAlertModalVisible(false)}
-      >
-        <View style={styles.modalOverlayCenter}>
-          <View style={styles.customAlertContent}>
-            <View style={styles.alertIconContainer}>
-              <Ionicons name={alertModalIcon as any} size={48} color={alertModalColor} />
-            </View>
-            <Text style={styles.customAlertTitle}>{alertModalTitle}</Text>
-            <Text style={styles.customAlertDescription}>{alertModalMessage}</Text>
-            <TouchableOpacity
-              style={[
-                styles.primaryModalButton,
-                { backgroundColor: alertModalColor === VERMELHO ? VERMELHO : AZUL },
-              ]}
-              onPress={() => setAlertModalVisible(false)}
-            >
-              <Text style={styles.primaryModalButtonText}>Entendi</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
+      {rootAlert}
     </ScrollView>
   );
 }

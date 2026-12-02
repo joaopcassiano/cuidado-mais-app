@@ -6,6 +6,8 @@ interface PatientContextValue {
   patientIds: string[];
   setPatientId: (id: string) => void;
   addPatientId: (id: string) => void;
+  // Tira um idoso da lista (cuidador removido); devolve os que sobraram
+  removePatientId: (id: string) => string[];
   // Reagenda os lembretes depois de criar/editar/remover medicamento, atividade ou consulta
   refreshNotifications: () => void;
 }
@@ -27,6 +29,13 @@ export function PatientProvider({
     setPatientId(id);
   }
 
+  function removePatientId(id: string): string[] {
+    const remaining = patientIds.filter((p) => p !== id);
+    setPatientIds(remaining);
+    if (patientId === id && remaining.length > 0) setPatientId(remaining[0]);
+    return remaining;
+  }
+
   const refreshNotifications = useCallback(() => {
     rescheduleAllNotifications(patientIds);
   }, [patientIds]);
@@ -38,7 +47,7 @@ export function PatientProvider({
 
   return (
     <PatientContext.Provider
-      value={{ patientId, patientIds, setPatientId, addPatientId, refreshNotifications }}
+      value={{ patientId, patientIds, setPatientId, addPatientId, removePatientId, refreshNotifications }}
     >
       {children}
     </PatientContext.Provider>

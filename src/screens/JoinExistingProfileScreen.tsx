@@ -5,13 +5,13 @@ import {
   TextInput,
   TouchableOpacity,
   StyleSheet,
-  Alert,
   ScrollView,
   Image,
   KeyboardAvoidingView,
   Platform,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { useAppAlert } from "../components/AppAlert";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import type { RootStackParamList } from "../navigation/AppNavigator";
 
@@ -24,14 +24,17 @@ const CINZA_BORDA = "#D9DEE8";
 export default function JoinExistingProfileScreen({ navigation }: Props) {
   const [accessCode, setAccessCode] = useState("");
 
+  // Aviso padronizado do app (aparece também por cima dos formulários abertos)
+  const { showAlert, rootAlert } = useAppAlert(false);
+
   function handleAccess() {
     const code = accessCode.trim().toUpperCase();
     if (!code) {
-      Alert.alert("Atenção", "Digite o código de acesso.");
+      showAlert("Atenção", "Digite o código de acesso.");
       return;
     }
     if (!/^[A-Z0-9]{6}$/.test(code)) {
-      Alert.alert("Código inválido", "O código de acesso tem 6 letras e números. Confira e tente novamente.");
+      showAlert("Código inválido", "O código de acesso tem 6 letras e números. Confira e tente novamente.");
       return;
     }
 
@@ -86,9 +89,11 @@ export default function JoinExistingProfileScreen({ navigation }: Props) {
         <TouchableOpacity
           style={styles.helpContainer}
           onPress={() =>
-            Alert.alert(
+            showAlert(
               "Código de acesso",
-              "O código é gerado quando o perfil do idoso é criado pela primeira vez. Peça ao criador do perfil para compartilhar o código com você."
+              "O código é gerado quando o perfil do idoso é criado pela primeira vez. Peça ao criador do perfil para compartilhar o código com você.",
+              "help-circle",
+              "#1E5FD9"
             )
           }
         >
@@ -105,6 +110,7 @@ export default function JoinExistingProfileScreen({ navigation }: Props) {
           style={styles.houseImage}
           resizeMode="cover"
         />
+        {rootAlert}
       </ScrollView>
     </KeyboardAvoidingView>
   );

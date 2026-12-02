@@ -11,6 +11,7 @@ import {
   Modal,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { useAppAlert } from "../components/AppAlert";
 import * as Clipboard from "expo-clipboard";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import type { RootStackParamList } from "../navigation/AppNavigator";
@@ -36,19 +37,9 @@ export default function ProfileCreatedScreen({ navigation, route }: Props) {
   const age = birthDate ? calculateAge(birthDate) : null;
 
   // Estados do Modal de Alerta Padronizado
-  const [alertModalVisible, setAlertModalVisible] = useState(false);
-  const [alertModalTitle, setAlertModalTitle] = useState("");
-  const [alertModalMessage, setAlertModalMessage] = useState("");
-  const [alertModalIcon, setAlertModalIcon] = useState<string>("checkmark-circle");
-  const [alertModalColor, setAlertModalColor] = useState<string>(VERDE);
 
-  function showAlert(title: string, message: string, icon = "checkmark-circle", color = VERDE) {
-    setAlertModalTitle(title);
-    setAlertModalMessage(message);
-    setAlertModalIcon(icon);
-    setAlertModalColor(color);
-    setAlertModalVisible(true);
-  }
+  // Aviso padronizado do app (aparece também por cima dos formulários abertos)
+  const { showAlert, rootAlert } = useAppAlert(false, { icon: "checkmark-circle", color: VERDE });
 
   async function handleCopyCode() {
     await Clipboard.setStringAsync(accessCode);
@@ -138,31 +129,7 @@ export default function ProfileCreatedScreen({ navigation, route }: Props) {
       </TouchableOpacity>
 
       {/* Modal de Alerta Padronizado */}
-      <Modal
-        visible={alertModalVisible}
-        animationType="fade"
-        transparent
-        onRequestClose={() => setAlertModalVisible(false)}
-      >
-        <View style={styles.modalOverlayCenter}>
-          <View style={styles.customModalContent}>
-            <View style={styles.alertIconContainer}>
-              <Ionicons name={alertModalIcon as any} size={48} color={alertModalColor} />
-            </View>
-            <Text style={styles.customModalTitle}>{alertModalTitle}</Text>
-            <Text style={styles.customModalDescription}>{alertModalMessage}</Text>
-            <TouchableOpacity
-              style={[
-                styles.primaryModalButton,
-                { backgroundColor: alertModalColor === VERMELHO ? VERMELHO : AZUL },
-              ]}
-              onPress={() => setAlertModalVisible(false)}
-            >
-              <Text style={styles.primaryModalButtonText}>Entendi</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
+      {rootAlert}
     </ScrollView>
   );
 }

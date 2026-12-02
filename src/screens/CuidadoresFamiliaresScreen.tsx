@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import {
   View,
   Text,
@@ -9,9 +9,11 @@ import {
   Modal,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useNavigation } from "@react-navigation/native";
+import { useAppAlert } from "../components/AppAlert";
+import { useNavigation, useFocusEffect } from "@react-navigation/native";
 import { doc, getDoc, updateDoc, arrayRemove } from "firebase/firestore";
 import { auth, db } from "../services/firebaseConfig";
+import { logError, errorSuffix } from "../utils/errors";
 import { usePatient } from "../context/PatientContext";
 
 const AZUL = "#1E5FD9";
@@ -37,6 +39,9 @@ export default function CuidadoresFamiliaresScreen() {
   // Estados dos Modais
   const [infoModalVisible, setInfoModalVisible] = useState(false);
   const [removeModalVisible, setRemoveModalVisible] = useState(false);
+
+  // Aviso padronizado do app (aparece também por cima dos formulários abertos)
+  const { showAlert, rootAlert, modalAlert } = useAppAlert(infoModalVisible || removeModalVisible);
   const [selectedCaregiver, setSelectedCaregiver] = useState<CaregiverInfo | null>(null);
 
   const currentUid = auth.currentUser?.uid;
@@ -66,9 +71,12 @@ export default function CuidadoresFamiliaresScreen() {
     }
   }
 
-  useEffect(() => {
-    loadCaregivers();
-  }, [patientId]);
+  // Recarrega sempre que a tela ganha foco (os dados podem ter mudado em outra tela ou outro aparelho)
+  useFocusEffect(
+    useCallback(() => {
+      loadCaregivers().catch((e) => logError("Carregar dados (CuidadoresFamiliaresScreen)", e));
+    }, [patientId])
+  );
 
   function handleOpenRemoveModal(item: CaregiverInfo) {
     setSelectedCaregiver(item);
@@ -87,8 +95,9 @@ export default function CuidadoresFamiliaresScreen() {
         caregiverIds: arrayRemove(caregiverId),
       });
       await loadCaregivers();
-    } catch {
-      // Fallback em caso de erro no Firebase
+    } catch (e) {
+      logError("Remover cuidador", e);
+      showAlert("Erro", "Não foi possível remover o cuidador. Tente novamente." + errorSuffix(e));
     } finally {
       setRemovingId(null);
       setSelectedCaregiver(null);
@@ -193,6 +202,7 @@ export default function CuidadoresFamiliaresScreen() {
             </TouchableOpacity>
           </View>
         </View>
+        {modalAlert}
       </Modal>
 
       {/* Pop-up de Confirmação de Remoção de Acesso */}
@@ -231,7 +241,9 @@ export default function CuidadoresFamiliaresScreen() {
             </View>
           </View>
         </View>
+        {modalAlert}
       </Modal>
+      {rootAlert}
     </ScrollView>
   );
 }

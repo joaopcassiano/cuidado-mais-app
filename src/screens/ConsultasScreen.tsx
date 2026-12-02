@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import {
   View,
   Text,
@@ -15,8 +15,9 @@ import {
   Platform,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { useAppAlert } from "../components/AppAlert";
 import { Dropdown } from "react-native-element-dropdown";
-import { useNavigation } from "@react-navigation/native";
+import { useNavigation, useFocusEffect } from "@react-navigation/native";
 import {
   collection,
   query,
@@ -30,6 +31,7 @@ import {
   serverTimestamp,
 } from "firebase/firestore";
 import { db } from "../services/firebaseConfig";
+import { logError, errorSuffix } from "../utils/errors";
 import { usePatient } from "../context/PatientContext";
 
 const AZUL = "#1E5FD9";
@@ -155,26 +157,16 @@ export default function ConsultasScreen() {
   const [confirmModalVisible, setConfirmModalVisible] = useState(false);
 
   // Estados do Modal de Alerta Padronizado
-  const [alertModalVisible, setAlertModalVisible] = useState(false);
-  const [alertModalTitle, setAlertModalTitle] = useState("");
-  const [alertModalMessage, setAlertModalMessage] = useState("");
-  const [alertModalIcon, setAlertModalIcon] = useState<string>("alert-circle");
-  const [alertModalColor, setAlertModalColor] = useState<string>(VERMELHO);
 
   // Estados para Modal de Confirmação Customizada de Cancelamento
   const [cancelConfirmModalVisible, setCancelConfirmModalVisible] = useState(false);
 
-  function showAlert(title: string, message: string, icon = "alert-circle", color = VERMELHO) {
-    setAlertModalTitle(title);
-    setAlertModalMessage(message);
-    setAlertModalIcon(icon);
-    setAlertModalColor(color);
-    setAlertModalVisible(true);
-  }
-
   // Modal de "Ver Todas"
   const [viewAllModalVisible, setViewAllModalVisible] = useState(false);
   const [viewAllType, setViewAllType] = useState<"proximas" | "recentes" | "realizadas" | "ausencias">("proximas");
+
+  // Aviso padronizado do app (aparece também por cima dos formulários abertos)
+  const { showAlert, rootAlert, modalAlert } = useAppAlert(infoModalVisible || familyModalVisible || addModalVisible || confirmModalVisible || cancelConfirmModalVisible || viewAllModalVisible);
 
   const [selectedConsultation, setSelectedConsultation] = useState<ConsultationItem | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -219,9 +211,12 @@ export default function ConsultasScreen() {
     }
   }
 
-  useEffect(() => {
-    loadData();
-  }, [patientId]);
+  // Recarrega sempre que a tela ganha foco (os dados podem ter mudado em outra tela ou outro aparelho)
+  useFocusEffect(
+    useCallback(() => {
+      loadData().catch((e) => logError("Carregar dados (ConsultasScreen)", e));
+    }, [patientId])
+  );
 
   function resetForm() {
     setSpecialty("");
@@ -234,8 +229,26 @@ export default function ConsultasScreen() {
   }
 
   async function handleSaveConsultation() {
-    if (!specialty || !date || !hora || !minuto || !location) {
-      showAlert("Atenção", "Preencha especialidade, data, horário e local.");
+    const missing: string[] = [];
+    if (!specialty.trim()) missing.push("especialidade");
+    if (!date) missing.push("data");
+    if (!hora || !minuto) missing.push("horário (hora e minuto)");
+    if (!location.trim()) missing.push("local");
+    if (missing.length > 0) {
+      showAlert("Atenção", `Falta preencher: ${missing.join(", ")}.`);
+      return;
+    }
+
+    // Data completa e real (ex.: 31/02 não existe)
+    const [dd, mm, yyyy] = date.split("/").map((p) => parseInt(p, 10));
+    const parsed = new Date(yyyy, (mm || 0) - 1, dd || 0);
+    if (
+      date.length !== 10 ||
+      parsed.getFullYear() !== yyyy ||
+      parsed.getMonth() !== mm - 1 ||
+      parsed.getDate() !== dd
+    ) {
+      showAlert("Data inválida", "Digite a data completa no formato DD/MM/AAAA (ex: 15/12/2026).");
       return;
     }
     setSaving(true);
@@ -255,8 +268,9 @@ export default function ConsultasScreen() {
       setAddModalVisible(false);
       await loadData();
       refreshNotifications();
-    } catch {
-      showAlert("Erro", "Não foi possível agendar a consulta. Tente novamente.");
+    } catch (e) {
+      logError("Não foi possível agendar a consulta. Tente novamente.", e);
+      showAlert("Erro", "Não foi possível agendar a consulta. Tente novamente." + errorSuffix(e));
     } finally {
       setSaving(false);
     }
@@ -276,8 +290,9 @@ export default function ConsultasScreen() {
       setSelectedConsultation(null);
       await loadData();
       refreshNotifications();
-    } catch {
-      showAlert("Erro", "Não foi possível confirmar. Tente novamente.");
+    } catch (e) {
+      logError("Não foi possível confirmar. Tente novamente.", e);
+      showAlert("Erro", "Não foi possível confirmar. Tente novamente." + errorSuffix(e));
     } finally {
       setConfirming(false);
     }
@@ -298,8 +313,9 @@ export default function ConsultasScreen() {
       setSelectedConsultation(null);
       await loadData();
       refreshNotifications();
-    } catch {
-      showAlert("Erro", "Não foi possível cancelar a consulta. Tente novamente.");
+    } catch (e) {
+      logError("Não foi possível cancelar a consulta. Tente novamente.", e);
+      showAlert("Erro", "Não foi possível cancelar a consulta. Tente novamente." + errorSuffix(e));
     } finally {
       setDeleting(false);
     }
@@ -641,6 +657,7 @@ export default function ConsultasScreen() {
             </TouchableOpacity>
           </View>
         </View>
+        {modalAlert}
       </Modal>
 
       {/* Modal — Familiares Conectados */}
@@ -672,6 +689,7 @@ export default function ConsultasScreen() {
             />
           </View>
         </View>
+        {modalAlert}
       </Modal>
 
       {/* Modal — Agendar Consulta */}
@@ -798,6 +816,7 @@ export default function ConsultasScreen() {
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
+        {modalAlert}
       </Modal>
 
       {/* Modal — Confirmar Presença/Ausência ou Cancelar Consulta */}
@@ -893,6 +912,7 @@ export default function ConsultasScreen() {
             )}
           </View>
         </View>
+        {modalAlert}
       </Modal>
 
       {/* Modal Customizado de Confirmação de Cancelamento */}
@@ -928,6 +948,7 @@ export default function ConsultasScreen() {
             </View>
           </View>
         </View>
+        {modalAlert}
       </Modal>
 
       {/* Modal — Ver Todas (Filtrado por Seção) */}
@@ -1024,34 +1045,11 @@ export default function ConsultasScreen() {
             />
           </View>
         </View>
+        {modalAlert}
       </Modal>
 
       {/* Modal de Alerta Padronizado */}
-      <Modal
-        visible={alertModalVisible}
-        animationType="fade"
-        transparent
-        onRequestClose={() => setAlertModalVisible(false)}
-      >
-        <View style={styles.modalOverlayCenter}>
-          <View style={styles.customInfoModalContent}>
-            <View style={{ marginBottom: 12 }}>
-              <Ionicons name={alertModalIcon as any} size={48} color={alertModalColor} />
-            </View>
-            <Text style={styles.infoModalTitle}>{alertModalTitle}</Text>
-            <Text style={styles.infoModalDescription}>{alertModalMessage}</Text>
-            <TouchableOpacity
-              style={[
-                styles.primaryModalButton,
-                { backgroundColor: alertModalColor === VERMELHO ? VERMELHO : AZUL },
-              ]}
-              onPress={() => setAlertModalVisible(false)}
-            >
-              <Text style={styles.primaryModalButtonText}>Entendi</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
+      {rootAlert}
     </ScrollView>
   );
 }

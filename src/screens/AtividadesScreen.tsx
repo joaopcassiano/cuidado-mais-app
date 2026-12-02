@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import {
   View,
   Text,
@@ -15,8 +15,9 @@ import {
   Platform,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { useAppAlert } from "../components/AppAlert";
 import { Dropdown } from "react-native-element-dropdown";
-import { useNavigation } from "@react-navigation/native";
+import { useNavigation, useFocusEffect } from "@react-navigation/native";
 import {
   collection,
   query,
@@ -30,6 +31,7 @@ import {
   serverTimestamp,
 } from "firebase/firestore";
 import { db } from "../services/firebaseConfig";
+import { logError, errorSuffix } from "../utils/errors";
 import { usePatient } from "../context/PatientContext";
 import { todayKeyISO, todayWeekday } from "../utils/dateKeys";
 
@@ -203,19 +205,9 @@ export default function AtividadesScreen() {
   const [deleteModalVisible, setDeleteModalVisible] = useState(false);
 
   // Estados do Modal de Alerta Padronizado
-  const [alertModalVisible, setAlertModalVisible] = useState(false);
-  const [alertModalTitle, setAlertModalTitle] = useState("");
-  const [alertModalMessage, setAlertModalMessage] = useState("");
-  const [alertModalIcon, setAlertModalIcon] = useState<string>("alert-circle");
-  const [alertModalColor, setAlertModalColor] = useState<string>(VERMELHO);
 
-  function showAlert(title: string, message: string, icon = "alert-circle", color = VERMELHO) {
-    setAlertModalTitle(title);
-    setAlertModalMessage(message);
-    setAlertModalIcon(icon);
-    setAlertModalColor(color);
-    setAlertModalVisible(true);
-  }
+  // Aviso padronizado do app (aparece também por cima dos formulários abertos)
+  const { showAlert, rootAlert, modalAlert } = useAppAlert(infoModalVisible || familyModalVisible || addModalVisible || confirmModalVisible || deleteModalVisible);
 
   const [selectedActivity, setSelectedActivity] = useState<ActivityItem | null>(null);
   const [deletingActivity, setDeletingActivity] = useState<ActivityItem | null>(null);
@@ -274,9 +266,12 @@ export default function AtividadesScreen() {
     }
   }
 
-  useEffect(() => {
-    loadData();
-  }, [patientId]);
+  // Recarrega sempre que a tela ganha foco (os dados podem ter mudado em outra tela ou outro aparelho)
+  useFocusEffect(
+    useCallback(() => {
+      loadData().catch((e) => logError("Carregar dados (AtividadesScreen)", e));
+    }, [patientId])
+  );
 
   function resetForm() {
     setName("");
@@ -299,8 +294,14 @@ export default function AtividadesScreen() {
   }
 
   async function handleSaveActivity() {
-    if (!name || !type || !intensity || !timeInput || selectedDays.length === 0) {
-      showAlert("Atenção", "Preencha todos os campos e selecione ao menos um dia da semana.");
+    const missing: string[] = [];
+    if (!name.trim()) missing.push("nome");
+    if (!type) missing.push("tipo");
+    if (!intensity) missing.push("intensidade");
+    if (!timeInput) missing.push("horário");
+    if (selectedDays.length === 0) missing.push("dias da semana");
+    if (missing.length > 0) {
+      showAlert("Atenção", `Falta preencher: ${missing.join(", ")}.`);
       return;
     }
 
@@ -344,8 +345,9 @@ export default function AtividadesScreen() {
       setAddModalVisible(false);
       await loadData();
       refreshNotifications();
-    } catch {
-      showAlert("Erro", "Não foi possível salvar a atividade. Tente novamente.");
+    } catch (e) {
+      logError("Não foi possível salvar a atividade. Tente novamente.", e);
+      showAlert("Erro", "Não foi possível salvar a atividade. Tente novamente." + errorSuffix(e));
     } finally {
       setSaving(false);
     }
@@ -371,8 +373,9 @@ export default function AtividadesScreen() {
       setConfirmModalVisible(false);
       setSelectedActivity(null);
       await loadData();
-    } catch {
-      showAlert("Erro", "Não foi possível confirmar. Tente novamente.");
+    } catch (e) {
+      logError("Não foi possível confirmar. Tente novamente.", e);
+      showAlert("Erro", "Não foi possível confirmar. Tente novamente." + errorSuffix(e));
     } finally {
       setConfirming(false);
     }
@@ -393,8 +396,9 @@ export default function AtividadesScreen() {
       await deleteDoc(doc(db, "activities", actId));
       await loadData();
       refreshNotifications();
-    } catch {
-      showAlert("Erro", "Não foi possível apagar a atividade. Tente novamente.");
+    } catch (e) {
+      logError("Não foi possível apagar a atividade. Tente novamente.", e);
+      showAlert("Erro", "Não foi possível apagar a atividade. Tente novamente." + errorSuffix(e));
     } finally {
       setDeletingId(null);
       setDeletingActivity(null);
@@ -413,7 +417,10 @@ export default function AtividadesScreen() {
   const formattedDate = patient ? formatDisplayDate(patient.birthDate) : "";
   const familiaresCount = patient?.caregiverIds?.length ?? 0;
 
-  const todayActivities = activities.filter((a) => a.daysOfWeek.includes(todayWeekday()));
+  const todayActivities = activities.filter((a) => (a.daysOfWeek ?? []).includes(todayWeekday()));
+  const otherDaysActivities = activities.filter((a) => !(a.daysOfWeek ?? []).includes(todayWeekday()));
+  const sortDays = (days: string[] = []) =>
+    [...days].sort((a, b) => DIAS_SEMANA.indexOf(a) - DIAS_SEMANA.indexOf(b));
   const concluidas = todayActivities.filter((a) => todayLogs[a.id] === "completed").length;
   const ausentes = todayActivities.filter((a) => todayLogs[a.id] === "absent").length;
   const pendentes = todayActivities.length - concluidas - ausentes;
@@ -570,6 +577,44 @@ export default function AtividadesScreen() {
         )}
       </View>
 
+      {/* Atividades cadastradas para outros dias da semana */}
+      {otherDaysActivities.length > 0 && (
+        <>
+          <View style={styles.sectionHeaderRow}>
+            <Text style={styles.sectionLabel}>Outros dias</Text>
+          </View>
+          <View style={styles.listCard}>
+            {otherDaysActivities.map((activity) => (
+              <View key={activity.id} style={styles.activityRow}>
+                <View style={styles.activityContentWrapper}>
+                  <View style={styles.activityIconCircle}>
+                    <Ionicons name={getActivityIcon(activity.type)} size={22} color={AZUL_ESCURO} />
+                  </View>
+                  <View style={styles.activityTextWrapper}>
+                    <Text style={styles.activityName}>{activity.name}</Text>
+                    <Text style={styles.activitySubtitle}>
+                      {activity.duration} · {activity.time} · {sortDays(activity.daysOfWeek).join(", ")}
+                    </Text>
+                  </View>
+                </View>
+
+                <TouchableOpacity
+                  style={styles.deleteButton}
+                  onPress={() => handleOpenDeleteModal(activity)}
+                  disabled={deletingId === activity.id}
+                >
+                  {deletingId === activity.id ? (
+                    <ActivityIndicator size="small" color={VERMELHO} />
+                  ) : (
+                    <Ionicons name="trash-outline" size={18} color={VERMELHO} />
+                  )}
+                </TouchableOpacity>
+              </View>
+            ))}
+          </View>
+        </>
+      )}
+
       {/* Card de Aviso "Importante" */}
       <View style={styles.importantNoticeCard}>
         <Ionicons name="shield-checkmark-outline" size={32} color={VERDE} />
@@ -600,6 +645,7 @@ export default function AtividadesScreen() {
             </TouchableOpacity>
           </View>
         </View>
+        {modalAlert}
       </Modal>
 
       {/* Modal — Familiares Conectados */}
@@ -631,6 +677,7 @@ export default function AtividadesScreen() {
             />
           </View>
         </View>
+        {modalAlert}
       </Modal>
 
       {/* Modal — Adicionar Atividade */}
@@ -770,6 +817,7 @@ export default function AtividadesScreen() {
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
+        {modalAlert}
       </Modal>
 
       {/* Modal — Confirmar Presença/Ausência */}
@@ -812,6 +860,7 @@ export default function AtividadesScreen() {
             </TouchableOpacity>
           </View>
         </View>
+        {modalAlert}
       </Modal>
 
       {/* Modal Padronizado — Confirmação de Remoção de Atividade */}
@@ -849,34 +898,11 @@ export default function AtividadesScreen() {
             </View>
           </View>
         </View>
+        {modalAlert}
       </Modal>
 
       {/* Modal de Alerta Padronizado */}
-      <Modal
-        visible={alertModalVisible}
-        animationType="fade"
-        transparent
-        onRequestClose={() => setAlertModalVisible(false)}
-      >
-        <View style={styles.modalOverlayCenter}>
-          <View style={styles.customInfoModalContent}>
-            <View style={styles.dangerIconContainer}>
-              <Ionicons name={alertModalIcon as any} size={48} color={alertModalColor} />
-            </View>
-            <Text style={styles.infoModalTitle}>{alertModalTitle}</Text>
-            <Text style={styles.infoModalDescription}>{alertModalMessage}</Text>
-            <TouchableOpacity
-              style={[
-                styles.primaryModalButton,
-                { backgroundColor: alertModalColor === VERMELHO ? VERMELHO : AZUL },
-              ]}
-              onPress={() => setAlertModalVisible(false)}
-            >
-              <Text style={styles.primaryModalButtonText}>Entendi</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
+      {rootAlert}
     </ScrollView>
   );
 }

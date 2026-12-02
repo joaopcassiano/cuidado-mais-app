@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { View, ActivityIndicator } from "react-native";
+import { Platform } from "react-native";
+import BrandLoader from "../components/BrandLoader";
 import { NavigationContainer } from "@react-navigation/native";
 import { onAuthStateChanged } from "firebase/auth";
 import { collection, query, where, getDocs } from "firebase/firestore";
@@ -90,15 +91,34 @@ function useInitialRoute() {
   return initial;
 }
 
+// Versão web: esmaece e remove a tela de carregamento do public/index.html
+// quando o app já sabe para qual tela ir (login ou início)
+function useHideWebPreloader(ready: boolean) {
+  useEffect(() => {
+    if (!ready || Platform.OS !== "web" || typeof document === "undefined") return;
+    const el = document.getElementById("cuidado-preloader");
+    if (!el) return;
+    // Fica ao menos um ciclo do "batimento" (1,4 s desde a abertura da página),
+    // para não aparecer e sumir num piscar quando o app carrega muito rápido
+    const wait = Math.max(0, 1400 - performance.now());
+    let removeTimer: ReturnType<typeof setTimeout>;
+    const hideTimer = setTimeout(() => {
+      el.classList.add("is-hidden");
+      removeTimer = setTimeout(() => el.remove(), 450);
+    }, wait);
+    return () => {
+      clearTimeout(hideTimer);
+      clearTimeout(removeTimer);
+    };
+  }, [ready]);
+}
+
 export default function AppNavigator() {
   const initial = useInitialRoute();
+  useHideWebPreloader(!!initial);
 
   if (!initial) {
-    return (
-      <View style={{ flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: "#fff" }}>
-        <ActivityIndicator size="large" color="#1E5FD9" />
-      </View>
-    );
+    return <BrandLoader />;
   }
 
   return (
